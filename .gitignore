@@ -1,0 +1,32 @@
+# Dependencies & Virtual Environments
+node_modules/
+.venv/
+venv/
+ENV/
+
+# Build & Test Artifacts
+dist/
+build/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Secrets, Credentials & Environment Files (NEVER COMMIT)
+.env
+.env.*
+!.env.example
+*.env
+*key*.json
+*adc*.json
+*credentials*.json
+*secret*
+*.pem
+*.p12
+
+# Editor & OS
+.DS_Store
+.idea/
+.vscode/
+*.log
