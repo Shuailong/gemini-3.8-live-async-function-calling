@@ -1,12 +1,14 @@
-"""FastAPI + WebSocket server for Gemini 3.8 Flash Live (`gemini-3.8-live`) Async Function Calling Lab.
+"""FastAPI + WebSocket server for Gemini Live (`gemini-3.8-live` & `gemini-4-live`) Async Function Calling Lab.
 
 Flow tested:
 1. User speaks via microphone (16 kHz PCM streamed over WebSocket) -> user speech ends (Server VAD or `audio_stream_end`).
-2. `gemini-3.8-live` immediately emits a `NON_BLOCKING` `tool_call` (`lookup_order_status` or `check_flight_gate`).
+2. Model immediately emits a `NON_BLOCKING` `tool_call` (`lookup_flight_order` or `lookup_hotel_booking`).
 3. Backend spawns the async tool execution task with a configurable sleep (default `5.0s`) without blocking the Live receive loop.
-4. In parallel while the 5s function call runs, the interim response is spoken to the user by Gemini alongside a live UI progress bar.
-5. When the 5s sleep completes, `FunctionResponse` (`scheduling=WHEN_IDLE`) is attached to the model context via `session.send_tool_response(...)`.
-6. `gemini-3.8-live` immediately speaks the grounded function call response.
+4. In parallel while the function call runs, the interim response is spoken to the user alongside a live UI progress bar
+   (dispatched via `[SYSTEM_INTERIM_NOTICE]` in fast mode, or spoken natively by `gemini-4-live` in thinking mode).
+5. When the sleep completes, `FunctionResponse` is attached to the model context via `session.send_tool_response(...)`
+   (with `scheduling=WHEN_IDLE|INTERRUPT|SILENT` in fast mode, or without `scheduling` in `gemini-4-live` thinking mode).
+6. Gemini immediately speaks the grounded function call response.
 """
 
 from __future__ import annotations
@@ -41,11 +43,36 @@ logger = logging.getLogger("gemini_live_38_async_fc")
 APP_ROOT = Path(__file__).resolve().parent.parent
 DIST_DIR = APP_ROOT / "dist"
 LOCATION = os.environ.get("GOOGLE_CLOUD_LOCATION", "us-central1").strip()
-MODEL_ID = "gemini-3.8-live"
+DEFAULT_MODEL_ID = "gemini-3.8-live"
+MODEL_ID = DEFAULT_MODEL_ID  # backwards-compatible alias
+SUPPORTED_MODELS = ("gemini-3.8-live", "gemini-4-live")
+GEMINI_4_THINKING_LEVELS = ("MINIMAL", "LOW", "MEDIUM", "HIGH")
 
 
-def build_system_instruction(interim_mode: str, lang: str = "zh") -> str:
-    """Build bilingual system instruction for Trip.com flight & hotel voice customer service on `gemini-3.8-live`."""
+def resolve_model_id(raw: str | None) -> str:
+    candidate = (raw or "").strip()
+    return candidate if candidate in SUPPORTED_MODELS else DEFAULT_MODEL_ID
+
+
+def resolve_thinking_level(model_id: str, raw: str | None) -> str | None:
+    if model_id != "gemini-4-live":
+        return None
+    candidate = (raw or "MINIMAL").strip().upper()
+    return candidate if candidate in GEMINI_4_THINKING_LEVELS else "MINIMAL"
+
+
+def is_thinking_mode(model_id: str, thinking_level: str | None) -> bool:
+    return model_id == "gemini-4-live" and thinking_level in ("LOW", "MEDIUM", "HIGH")
+
+
+def build_system_instruction(
+    interim_mode: str,
+    lang: str = "zh",
+    model_id: str = DEFAULT_MODEL_ID,
+    thinking_level: str | None = None,
+) -> str:
+    """Build bilingual system instruction for Trip.com flight & hotel voice customer service."""
+    model_label = "Gemini 4 Live" if model_id == "gemini-4-live" else "Gemini 3.8 Live"
     lang_rule = (
         "Language policy: Respond in the SAME language the caller uses (Natural Mandarin Chinese when spoken to in Chinese, "
         "natural English when spoken to in English). Keep responses warm, concise, and professional like a senior travel customer support specialist."
@@ -56,6 +83,23 @@ def build_system_instruction(interim_mode: str, lang: str = "zh") -> str:
         "If a tool returns retryable=false, report the result directly without retrying."
     )
 
+    if is_thinking_mode(model_id, thinking_level):
+        example_interim = (
+            "'好的，我马上帮您查询这笔机票/酒店订单的最新状态，请您稍等一下。'"
+            if lang == "zh"
+            else "'Sure, let me look up your flight or hotel booking right now—give me just a moment.'"
+        )
+        return (
+            f"You are a fast, warm bilingual travel customer service voice agent (携程机酒语音客服助手) running on {model_label} "
+            f"(thinking_level={thinking_level}). {lang_rule}\n"
+            "When the caller asks about a flight, gate, flight delay, rebooking/refund policy, or hotel booking, confirmation, "
+            "or cancellation policy:\n"
+            f"1. Speak a brief, warm 1-sentence reassurance (for example: {example_interim}) while invoking `lookup_flight_order` "
+            "or `lookup_hotel_booking` asynchronously in the background.\n"
+            "2. As soon as the `FunctionResponse` arrives in context, speak the exact booking/flight status, gate or confirmation code, "
+            f"and change/cancellation policy clearly in 1 to 2 natural sentences. {retry_policy}"
+        )
+
     if interim_mode == "parallel_interim":
         example_interim = (
             "'好的，我马上帮您查询这笔机票/酒店订单的最新状态，请稍等几秒钟。'"
@@ -63,7 +107,7 @@ def build_system_instruction(interim_mode: str, lang: str = "zh") -> str:
             else "'Sure, let me look up your flight or hotel booking right now—give me just a few seconds.'"
         )
         return (
-            "You are a fast, warm bilingual travel customer service voice agent (携程机酒语音客服助手) running on Gemini 3.8 Live. "
+            f"You are a fast, warm bilingual travel customer service voice agent (携程机酒语音客服助手) running on {model_label}. "
             f"{lang_rule}\n"
             "Follow this exact 3-step protocol:\n"
             "1. IMMEDIATE FUNCTION CALL ON USER SPEECH END: Whenever the caller asks about a flight, gate, flight delay, rebooking/refund policy, "
@@ -78,21 +122,36 @@ def build_system_instruction(interim_mode: str, lang: str = "zh") -> str:
 
     if interim_mode == "native_single_turn":
         return (
-            f"You are a fast, warm bilingual travel customer service voice agent running on Gemini 3.8 Live. {lang_rule} "
+            f"You are a fast, warm bilingual travel customer service voice agent running on {model_label}. {lang_rule} "
             "Whenever the caller asks about a flight or hotel booking, speak one short interim reassurance AND call "
             "`lookup_flight_order` or `lookup_hotel_booking` in the same turn. Once the FunctionResponse arrives in context, "
             f"speak the grounded status and policy clearly. {retry_policy}"
         )
 
     return (
-        f"You are a fast, warm bilingual travel customer service voice agent running on Gemini 3.8 Live. {lang_rule} "
+        f"You are a fast, warm bilingual travel customer service voice agent running on {model_label}. {lang_rule} "
         "Whenever the caller asks about a flight or hotel booking, IMMEDIATELY call `lookup_flight_order` or `lookup_hotel_booking` "
         f"without speaking first. Once the FunctionResponse arrives in context, speak the grounded status and policy clearly. {retry_policy}"
     )
 
 
-def create_genai_client() -> genai.Client:
-    """Authenticate via Application Default Credentials (short-lived OAuth2 / ADC)."""
+def has_gemini_api_key() -> bool:
+    return bool(os.environ.get("GEMINI_API_KEY", "").strip())
+
+
+def create_genai_client(model_id: str = DEFAULT_MODEL_ID) -> genai.Client:
+    """Create a GenAI client routed to Vertex AI (ADC) for 3.8 Live or Gemini Developer API for 4 Live."""
+    if model_id == "gemini-4-live":
+        api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+        if not api_key:
+            raise RuntimeError(
+                "GEMINI_API_KEY is not configured. Set GEMINI_API_KEY to use gemini-4-live via Gemini Developer API."
+            )
+        return genai.Client(
+            api_key=api_key,
+            http_options={"api_version": "v1beta"},
+        )
+
     scopes = ["https://www.googleapis.com/auth/cloud-platform"]
     env_cred_path = os.environ.get("GOOGLE_APPLICATION_CREDENTIALS", "").strip()
     if env_cred_path and Path(env_cred_path).exists():
@@ -129,21 +188,29 @@ def build_live_connect_config(
     voice_name: str = "Aoede",
     silence_duration_ms: int = 500,
     lang: str = "zh",
+    model_id: str = DEFAULT_MODEL_ID,
+    thinking_level: str | None = None,
 ) -> types.LiveConnectConfig:
-    """Build LiveConnectConfig for `gemini-3.8-live` on Vertex AI / Agent Platform."""
-    sys_inst = build_system_instruction(interim_mode=interim_mode, lang=lang)
-    return types.LiveConnectConfig(
-        response_modalities=[types.Modality.AUDIO],
-        system_instruction=types.Content(parts=[types.Part(text=sys_inst)]),
-        tools=[types.Tool(function_declarations=build_tool_declarations())],
-        speech_config=types.SpeechConfig(
+    """Build LiveConnectConfig for `gemini-3.8-live` (Vertex AI) or `gemini-4-live` (Gemini Developer API)."""
+    resolved_thinking = resolve_thinking_level(model_id, thinking_level)
+    sys_inst = build_system_instruction(
+        interim_mode=interim_mode,
+        lang=lang,
+        model_id=model_id,
+        thinking_level=resolved_thinking,
+    )
+    config_kwargs: dict[str, Any] = {
+        "response_modalities": [types.Modality.AUDIO],
+        "system_instruction": types.Content(parts=[types.Part(text=sys_inst)]),
+        "tools": [types.Tool(function_declarations=build_tool_declarations())],
+        "speech_config": types.SpeechConfig(
             voice_config=types.VoiceConfig(
                 prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=voice_name)
             )
         ),
-        input_audio_transcription=types.AudioTranscriptionConfig(),
-        output_audio_transcription=types.AudioTranscriptionConfig(),
-        realtime_input_config=types.RealtimeInputConfig(
+        "input_audio_transcription": types.AudioTranscriptionConfig(),
+        "output_audio_transcription": types.AudioTranscriptionConfig(),
+        "realtime_input_config": types.RealtimeInputConfig(
             automatic_activity_detection=types.AutomaticActivityDetection(
                 disabled=False,
                 start_of_speech_sensitivity=types.StartSensitivity.START_SENSITIVITY_HIGH,
@@ -152,12 +219,17 @@ def build_live_connect_config(
                 silence_duration_ms=silence_duration_ms,
             )
         ),
-    )
+    }
+    if model_id == "gemini-4-live" and resolved_thinking:
+        config_kwargs["thinking_config"] = types.ThinkingConfig(
+            thinking_level=resolved_thinking
+        )
+    return types.LiveConnectConfig(**config_kwargs)
 
 
 app = FastAPI(
-    title="Gemini 3.8 Flash Live Async Function Calling & Interim Response Lab",
-    version="1.0.0",
+    title="Gemini Live (3.8 & 4.0) Async Function Calling & Interim Response Lab",
+    version="1.1.0",
 )
 
 app.add_middleware(
@@ -171,12 +243,26 @@ app.add_middleware(
 @app.get("/api/health")
 async def health() -> JSONResponse:
     try:
-        create_genai_client()
+        create_genai_client(DEFAULT_MODEL_ID)
         return JSONResponse({
             "status": "ok",
             "location": LOCATION,
             "auth_mode": "adc",
-            "model": MODEL_ID,
+            "model": DEFAULT_MODEL_ID,
+            "available_models": [
+                {
+                    "id": "gemini-3.8-live",
+                    "backend": "vertex_ai",
+                    "location": LOCATION,
+                    "enabled": True,
+                },
+                {
+                    "id": "gemini-4-live",
+                    "backend": "gemini_api",
+                    "location": "v1beta",
+                    "enabled": has_gemini_api_key(),
+                },
+            ],
         })
     except Exception as exc:
         logger.exception("Health check auth error")
@@ -190,6 +276,9 @@ async def health() -> JSONResponse:
 async def live_websocket_endpoint(ws: WebSocket) -> None:
     await ws.accept()
     qp = ws.query_params
+    model_id = resolve_model_id(qp.get("model"))
+    thinking_level = resolve_thinking_level(model_id, qp.get("thinking_level"))
+    thinking_mode_active = is_thinking_mode(model_id, thinking_level)
     interim_mode = qp.get("interim_mode", "parallel_interim").strip()
     sleep_seconds = max(0.5, min(20.0, float(qp.get("sleep_seconds", "5.0"))))
     scheduling_str = qp.get("scheduling", "WHEN_IDLE").strip().upper()
@@ -212,17 +301,22 @@ async def live_websocket_endpoint(ws: WebSocket) -> None:
                 pass
 
     try:
-        client = create_genai_client()
+        client = create_genai_client(model_id)
     except Exception as exc:
-        await emit("error", message=f"ADC authentication failed: {exc}")
+        await emit("error", message=f"Client authentication failed for {model_id}: {exc}")
         await ws.close(code=1011)
         return
+
+    auth_mode = "gemini_api_key" if model_id == "gemini-4-live" else "adc"
+    location_label = "Gemini API (v1beta)" if model_id == "gemini-4-live" else LOCATION
 
     config = build_live_connect_config(
         interim_mode=interim_mode,
         voice_name=voice_name,
         silence_duration_ms=silence_ms,
         lang=lang,
+        model_id=model_id,
+        thinking_level=thinking_level,
     )
 
     session_t0 = time.monotonic()
@@ -230,6 +324,7 @@ async def live_websocket_endpoint(ws: WebSocket) -> None:
     in_flight_calls: dict[str, str] = {}
     active_phase: str = "idle"  # idle | interim_speaking | waiting_tool | final_speaking
     pending_final_after_interim = False
+    interim_output_started = False
     first_audio_emitted_for_turn = False
     background_tasks: set[asyncio.Task[Any]] = set()
 
@@ -243,23 +338,24 @@ async def live_websocket_endpoint(ws: WebSocket) -> None:
         return round((time.monotonic() - last_user_speech_end_mono) * 1000, 1)
 
     try:
-        async with client.aio.live.connect(model=MODEL_ID, config=config) as session:
+        async with client.aio.live.connect(model=model_id, config=config) as session:
             gemini_session_id = getattr(session, "session_id", None) or str(uuid.uuid4())
             await emit(
                 "session_ready",
                 gemini_session_id=gemini_session_id,
-                location=LOCATION,
-                auth_mode="adc",
-                model_id=MODEL_ID,
-                interim_mode=interim_mode,
+                location=location_label,
+                auth_mode=auth_mode,
+                model_id=model_id,
+                thinking_level=thinking_level,
+                interim_mode="native_thinking" if thinking_mode_active else interim_mode,
                 sleep_seconds=sleep_seconds,
-                scheduling=scheduling_str,
+                scheduling="NATIVE_THINKING" if thinking_mode_active else scheduling_str,
                 voice_name=voice_name,
                 silence_ms=silence_ms,
             )
 
             async def run_async_function_call(fc: types.FunctionCall) -> None:
-                nonlocal active_phase, first_audio_emitted_for_turn, pending_final_after_interim
+                nonlocal active_phase, first_audio_emitted_for_turn, pending_final_after_interim, interim_output_started
                 call_id = fc.id or f"call_{uuid.uuid4().hex[:8]}"
                 func_name = fc.name or "lookup_flight_order"
                 args = dict(fc.args or {})
@@ -288,8 +384,12 @@ async def live_websocket_endpoint(ws: WebSocket) -> None:
                     latency_since_speech_end_ms=trigger_latency_ms,
                 )
 
-                if interim_mode == "parallel_interim":
+                if thinking_mode_active:
+                    # Gemini 4 Live deeper thinking mode speaks conversational fillers natively.
+                    active_phase = "waiting_tool"
+                elif interim_mode == "parallel_interim":
                     active_phase = "interim_speaking"
+                    interim_output_started = False
                     first_audio_emitted_for_turn = False
                     await emit(
                         "interim_notice_dispatched",
@@ -333,35 +433,52 @@ async def live_websocket_endpoint(ws: WebSocket) -> None:
                         on_tick=on_progress,
                     )
 
-                    sched_enum = getattr(
-                        types.FunctionResponseScheduling,
-                        scheduling_str,
-                        types.FunctionResponseScheduling.WHEN_IDLE,
-                    )
-                    if (
-                        active_phase == "interim_speaking"
-                        and sched_enum == types.FunctionResponseScheduling.WHEN_IDLE
-                    ):
-                        pending_final_after_interim = True
-                    else:
+                    if thinking_mode_active:
                         pending_final_after_interim = False
                         active_phase = "final_speaking"
                         first_audio_emitted_for_turn = False
-                    await session.send_tool_response(
-                        function_responses=[
-                            types.FunctionResponse(
-                                id=call_id,
-                                name=func_name,
-                                scheduling=sched_enum,
-                                response=result_payload,
-                            )
-                        ]
-                    )
+                        await session.send_tool_response(
+                            function_responses=[
+                                types.FunctionResponse(
+                                    id=call_id,
+                                    name=func_name,
+                                    response=result_payload,
+                                )
+                            ]
+                        )
+                        emitted_sched = "NATIVE_THINKING"
+                    else:
+                        sched_enum = getattr(
+                            types.FunctionResponseScheduling,
+                            scheduling_str,
+                            types.FunctionResponseScheduling.WHEN_IDLE,
+                        )
+                        if (
+                            active_phase == "interim_speaking"
+                            and sched_enum == types.FunctionResponseScheduling.WHEN_IDLE
+                        ):
+                            pending_final_after_interim = True
+                        else:
+                            pending_final_after_interim = False
+                            active_phase = "final_speaking"
+                            first_audio_emitted_for_turn = False
+                        await session.send_tool_response(
+                            function_responses=[
+                                types.FunctionResponse(
+                                    id=call_id,
+                                    name=func_name,
+                                    scheduling=sched_enum,
+                                    response=result_payload,
+                                )
+                            ]
+                        )
+                        emitted_sched = scheduling_str
+
                     await emit(
                         "tool_response_attached",
                         call_id=call_id,
                         name=func_name,
-                        scheduling=scheduling_str,
+                        scheduling=emitted_sched,
                         response=result_payload,
                         rel_ms=rel_ms(),
                         tool_wall_ms=round((time.monotonic() - tool_started_mono) * 1000, 1),
@@ -373,7 +490,7 @@ async def live_websocket_endpoint(ws: WebSocket) -> None:
                     in_flight_calls.pop(func_name, None)
 
             async def receive_from_gemini() -> None:
-                nonlocal active_phase, first_audio_emitted_for_turn, last_user_speech_end_mono, pending_final_after_interim
+                nonlocal active_phase, first_audio_emitted_for_turn, last_user_speech_end_mono, pending_final_after_interim, interim_output_started
                 while True:
                     async for msg in session.receive():
                         if msg.tool_call and msg.tool_call.function_calls:
@@ -409,6 +526,8 @@ async def live_websocket_endpoint(ws: WebSocket) -> None:
                                 and active_phase != "final_speaking"
                                 else ("post_tool_final" if active_phase == "final_speaking" else "assistant")
                             )
+                            if phase_label == "interim" and active_phase == "interim_speaking":
+                                interim_output_started = True
                             await emit(
                                 "output_transcription",
                                 text=sc.output_transcription.text,
@@ -430,6 +549,8 @@ async def live_websocket_endpoint(ws: WebSocket) -> None:
                                         and active_phase != "final_speaking"
                                         else ("post_tool_final" if active_phase == "final_speaking" else "assistant")
                                     )
+                                    if phase_label == "interim" and active_phase == "interim_speaking":
+                                        interim_output_started = True
                                     if not first_audio_emitted_for_turn:
                                         first_audio_emitted_for_turn = True
                                         await emit(
@@ -453,17 +574,31 @@ async def live_websocket_endpoint(ws: WebSocket) -> None:
                         if sc.turn_complete:
                             completed_phase = active_phase
                             first_audio_emitted_for_turn = False
-                            if active_phase == "interim_speaking" and pending_final_after_interim:
+                            raw_status = getattr(sc, "interaction_status", None)
+                            interaction_status = (
+                                getattr(raw_status, "value", str(raw_status))
+                                if raw_status is not None
+                                else None
+                            )
+                            if active_phase == "interim_speaking" and not interim_output_started:
+                                # Ignore the immediate turn_complete from the tool_call turn itself
+                                # (emitted ~1ms after tool_call on gemini-4-live MINIMAL before interim starts).
+                                pass
+                            elif active_phase == "interim_speaking" and pending_final_after_interim:
                                 pending_final_after_interim = False
+                                interim_output_started = False
                                 active_phase = "final_speaking"
                             elif active_phase == "interim_speaking" and in_flight_calls:
+                                interim_output_started = False
                                 active_phase = "waiting_tool"
                             elif active_phase == "final_speaking" and not in_flight_calls:
-                                active_phase = "idle"
+                                if not thinking_mode_active or interaction_status in (None, "IDLE"):
+                                    active_phase = "idle"
                             await emit(
                                 "turn_complete",
                                 completed_phase=completed_phase,
                                 next_phase=active_phase,
+                                interaction_status=interaction_status,
                                 in_flight_tools=list(in_flight_calls.keys()),
                                 rel_ms=rel_ms(),
                             )

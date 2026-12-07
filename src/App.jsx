@@ -51,17 +51,25 @@ export default function App() {
   const [errorBanner, setErrorBanner] = useState('');
 
   // Configuration state
+  const [modelId, setModelId] = useState('gemini-3.8-live');
+  const [thinkingLevel, setThinkingLevel] = useState('MINIMAL');
+  const [gemini4Enabled, setGemini4Enabled] = useState(true);
   const [interimMode, setInterimMode] = useState('parallel_interim');
   const [sleepSeconds, setSleepSeconds] = useState(5.0);
   const [scheduling, setScheduling] = useState('WHEN_IDLE');
   const [voiceName, setVoiceName] = useState('Aoede');
   const [customPrompt, setCustomPrompt] = useState('');
 
+  const isGemini4 = modelId === 'gemini-4-live';
+  const isThinkingMode = isGemini4 && thinkingLevel !== 'MINIMAL';
+
   // Live flow state for current function-call cycle
   const [flowRun, setFlowRun] = useState({
     speechEndMs: null,
     speechSource: null,
     userTranscript: '',
+    preToolAudioOnsetMs: null,
+    preToolTranscript: '',
     toolCall: null,
     toolProgress: { elapsed_s: 0, total_s: 5, percent: 0, running: false },
     interimNoticeMs: null,
@@ -89,6 +97,18 @@ export default function App() {
     document.title = t.pageTitle;
     document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
   }, [lang, t.pageTitle]);
+
+  useEffect(() => {
+    fetch('/api/health')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        const g4 = data?.available_models?.find((m) => m.id === 'gemini-4-live');
+        if (g4 && typeof g4.enabled === 'boolean') {
+          setGemini4Enabled(g4.enabled);
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   const pushLog = (badge, detail, relMs) => {
     setEventLog((prev) => [
@@ -263,7 +283,7 @@ export default function App() {
 
       source.connect(workletNode);
       setMicActive(true);
-      pushLog('MIC_START', 'Streaming 16 kHz mono PCM to Gemini 3.8 Live', null);
+      pushLog('MIC_START', `Streaming 16 kHz mono PCM to ${modelId}`, null);
     } catch (err) {
       setErrorBanner(`${t.errMicAccess}${err.message || String(err)}`);
     }
@@ -279,6 +299,7 @@ export default function App() {
 
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const params = new URLSearchParams({
+      model: modelId,
       interim_mode: interimMode,
       sleep_seconds: String(sleepSeconds),
       scheduling,
@@ -286,6 +307,9 @@ export default function App() {
       silence_ms: '500',
       lang,
     });
+    if (modelId === 'gemini-4-live') {
+      params.set('thinking_level', thinkingLevel);
+    }
     const wsUrl = `${proto}//${window.location.host}/ws/live?${params.toString()}`;
     const ws = new WebSocket(wsUrl);
     wsRef.current = ws;
@@ -299,7 +323,7 @@ export default function App() {
           setSessionMeta(msg);
           pushLog(
             'CONNECTED',
-            `model=${msg.model_id} | mode=${msg.interim_mode} | sleep=${msg.sleep_seconds}s | sched=${msg.scheduling} | voice=${msg.voice_name}`,
+            `model=${msg.model_id}${msg.thinking_level ? ` (thinking=${msg.thinking_level})` : ''} | mode=${msg.interim_mode} | sleep=${msg.sleep_seconds}s | sched=${msg.scheduling} | voice=${msg.voice_name}`,
             0
           );
           break;
@@ -310,6 +334,8 @@ export default function App() {
             speechEndMs: msg.rel_ms,
             speechSource: msg.source,
             userTranscript: '',
+            preToolAudioOnsetMs: null,
+            preToolTranscript: '',
             toolCall: null,
             toolProgress: { elapsed_s: 0, total_s: sleepSeconds, percent: 0, running: false },
             interimNoticeMs: null,
@@ -331,6 +357,8 @@ export default function App() {
             speechEndMs: msg.rel_ms,
             speechSource: 'sample_prompt',
             userTranscript: msg.text,
+            preToolAudioOnsetMs: null,
+            preToolTranscript: '',
             toolCall: null,
             toolProgress: { elapsed_s: 0, total_s: sleepSeconds, percent: 0, running: false },
             interimNoticeMs: null,
@@ -370,7 +398,9 @@ export default function App() {
               percent: 0,
               running: true,
             },
-            interimTranscript: '',
+            // In native thinking / single-turn mode, promote any pre-tool conversational filler to Stage 3.
+            interimAudioOnsetMs: prev.interimAudioOnsetMs ?? prev.preToolAudioOnsetMs,
+            interimTranscript: prev.interimTranscript || prev.preToolTranscript,
             toolResponse: null,
             finalAudioOnsetMs: null,
             finalTranscript: '',
@@ -405,6 +435,10 @@ export default function App() {
         case 'audio_onset':
           setFlowRun((prev) => ({
             ...prev,
+            preToolAudioOnsetMs:
+              msg.phase === 'assistant' && !prev.toolCall && prev.preToolAudioOnsetMs === null
+                ? msg.rel_ms
+                : prev.preToolAudioOnsetMs,
             interimAudioOnsetMs:
               msg.phase === 'interim' && prev.interimAudioOnsetMs === null
                 ? msg.rel_ms
@@ -433,6 +467,10 @@ export default function App() {
           appendTurnChunk('model', msg.text, msg.phase);
           setFlowRun((prev) => ({
             ...prev,
+            preToolTranscript:
+              msg.phase === 'assistant' && !prev.toolCall
+                ? prev.preToolTranscript + msg.text
+                : prev.preToolTranscript,
             interimTranscript:
               msg.phase === 'interim'
                 ? prev.interimTranscript + msg.text
@@ -484,7 +522,7 @@ export default function App() {
           sealLastTurns();
           pushLog(
             'TURN_DONE',
-            `completed=${msg.completed_phase} -> next=${msg.next_phase}`,
+            `completed=${msg.completed_phase} -> next=${msg.next_phase}${msg.interaction_status ? ` | status=${msg.interaction_status}` : ''}`,
             msg.rel_ms
           );
           break;
@@ -578,9 +616,15 @@ export default function App() {
         <header className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-slate-900/90 border border-slate-800 rounded-2xl p-5 shadow-lg">
           <div className="space-y-1.5">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+              <span
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold border ${
+                  isGemini4
+                    ? 'bg-violet-500/15 text-violet-300 border-violet-500/35'
+                    : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                }`}
+              >
                 <Radio className="w-3.5 h-3.5" />
-                {t.badgeModel}
+                {isGemini4 ? t.badgeModel4 : t.badgeModel38}
               </span>
               <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-sky-500/15 text-sky-300 border border-sky-500/30">
                 <Plane className="w-3.5 h-3.5" />
@@ -588,8 +632,10 @@ export default function App() {
               </span>
               <span className="text-xs text-slate-400 font-mono">
                 {sessionMeta
-                  ? `${t.subtitlePrefix}${sessionMeta.location} • ${sessionMeta.auth_mode.toUpperCase()}`
-                  : `${t.subtitlePrefix}us-central1`}
+                  ? `${sessionMeta.model_id === 'gemini-4-live' ? t.subtitlePrefixGeminiApi : t.subtitlePrefixVertex}${sessionMeta.location} • ${sessionMeta.auth_mode.toUpperCase()}`
+                  : isGemini4
+                  ? `${t.subtitlePrefixGeminiApi}v1beta`
+                  : `${t.subtitlePrefixVertex}us-central1`}
               </span>
             </div>
             <h1 className="text-xl md:text-2xl font-bold tracking-tight text-white">
@@ -786,25 +832,82 @@ export default function App() {
 
               <div className="flex flex-wrap items-center gap-2 text-xs">
                 <label className="flex items-center gap-1.5 bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5">
-                  <span className="text-slate-400">{t.modeLabel}</span>
+                  <span className="text-slate-400">{t.modelLabel}</span>
                   <select
-                    value={interimMode}
+                    value={modelId}
                     disabled={connected}
-                    onChange={(e) => setInterimMode(e.target.value)}
-                    className="bg-transparent text-slate-100 font-medium focus:outline-none"
-                    title={t.modeTooltip}
+                    onChange={(e) => setModelId(e.target.value)}
+                    className={`bg-transparent font-semibold focus:outline-none ${
+                      isGemini4 ? 'text-violet-300' : 'text-emerald-300'
+                    }`}
+                    title={t.modelTooltip}
                   >
-                    <option value="parallel_interim" className="bg-slate-900">
-                      {t.modeParallel}
+                    <option value="gemini-3.8-live" className="bg-slate-900">
+                      {t.modelOpt38}
                     </option>
-                    <option value="native_single_turn" className="bg-slate-900">
-                      {t.modeNative}
-                    </option>
-                    <option value="ui_only_interim" className="bg-slate-900">
-                      {t.modeUiOnly}
+                    <option
+                      value="gemini-4-live"
+                      disabled={!gemini4Enabled}
+                      className="bg-slate-900"
+                    >
+                      {gemini4Enabled ? t.modelOpt4 : t.modelOpt4Disabled}
                     </option>
                   </select>
                 </label>
+
+                {isGemini4 && (
+                  <label className="flex items-center gap-1.5 bg-slate-950 border border-violet-800/60 rounded-lg px-2.5 py-1.5">
+                    <span className="text-slate-400">{t.thinkingLabel}</span>
+                    <select
+                      value={thinkingLevel}
+                      disabled={connected}
+                      onChange={(e) => setThinkingLevel(e.target.value)}
+                      className="bg-transparent text-violet-300 font-mono font-semibold focus:outline-none"
+                      title={t.modelTooltip}
+                    >
+                      <option value="MINIMAL" className="bg-slate-900">
+                        {t.thinkingMinimal}
+                      </option>
+                      <option value="LOW" className="bg-slate-900">
+                        {t.thinkingLow}
+                      </option>
+                      <option value="MEDIUM" className="bg-slate-900">
+                        {t.thinkingMedium}
+                      </option>
+                      <option value="HIGH" className="bg-slate-900">
+                        {t.thinkingHigh}
+                      </option>
+                    </select>
+                  </label>
+                )}
+
+                {isThinkingMode ? (
+                  <span className="inline-flex items-center gap-1.5 bg-violet-950/60 border border-violet-700/50 text-violet-200 rounded-lg px-2.5 py-1.5 font-medium">
+                    <Sparkles className="w-3.5 h-3.5 text-violet-400" />
+                    {t.nativeThinkingPill}
+                  </span>
+                ) : (
+                  <label className="flex items-center gap-1.5 bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5">
+                    <span className="text-slate-400">{t.modeLabel}</span>
+                    <select
+                      value={interimMode}
+                      disabled={connected}
+                      onChange={(e) => setInterimMode(e.target.value)}
+                      className="bg-transparent text-slate-100 font-medium focus:outline-none"
+                      title={t.modeTooltip}
+                    >
+                      <option value="parallel_interim" className="bg-slate-900">
+                        {t.modeParallel}
+                      </option>
+                      <option value="native_single_turn" className="bg-slate-900">
+                        {t.modeNative}
+                      </option>
+                      <option value="ui_only_interim" className="bg-slate-900">
+                        {t.modeUiOnly}
+                      </option>
+                    </select>
+                  </label>
+                )}
 
                 <label className="flex items-center gap-1.5 bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5">
                   <span className="text-slate-400">{t.voiceLabel}</span>
@@ -840,22 +943,24 @@ export default function App() {
                   </select>
                 </label>
 
-                <label className="flex items-center gap-1.5 bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5">
-                  <span className="text-slate-400">{t.schedLabel}</span>
-                  <select
-                    value={scheduling}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setScheduling(val);
-                      updateRuntimeParams(sleepSeconds, val);
-                    }}
-                    className="bg-transparent text-emerald-300 font-mono font-semibold focus:outline-none"
-                  >
-                    <option value="WHEN_IDLE" className="bg-slate-900">WHEN_IDLE</option>
-                    <option value="INTERRUPT" className="bg-slate-900">INTERRUPT</option>
-                    <option value="SILENT" className="bg-slate-900">SILENT</option>
-                  </select>
-                </label>
+                {!isThinkingMode && (
+                  <label className="flex items-center gap-1.5 bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5">
+                    <span className="text-slate-400">{t.schedLabel}</span>
+                    <select
+                      value={scheduling}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setScheduling(val);
+                        updateRuntimeParams(sleepSeconds, val);
+                      }}
+                      className="bg-transparent text-emerald-300 font-mono font-semibold focus:outline-none"
+                    >
+                      <option value="WHEN_IDLE" className="bg-slate-900">WHEN_IDLE</option>
+                      <option value="INTERRUPT" className="bg-slate-900">INTERRUPT</option>
+                      <option value="SILENT" className="bg-slate-900">SILENT</option>
+                    </select>
+                  </label>
+                )}
               </div>
             </div>
 
@@ -1021,7 +1126,13 @@ export default function App() {
                     }`}
                   >
                     <div className="flex items-center gap-2 mb-1 text-[11px] text-slate-400">
-                      <span>{turn.role === 'user' ? t.roleUser : t.roleModel}</span>
+                      <span>
+                        {turn.role === 'user'
+                          ? t.roleUser
+                          : (sessionMeta?.model_id || modelId) === 'gemini-4-live'
+                          ? t.roleModel4
+                          : t.roleModel38}
+                      </span>
                       {turn.phase === 'interim' && (
                         <span className="px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 border border-sky-500/30 font-medium">
                           {t.tagInterim}

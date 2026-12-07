@@ -8,7 +8,14 @@ import json
 import time
 from fastapi.testclient import TestClient
 
-from backend.app import MODEL_ID, app, build_live_connect_config
+from backend.app import (
+    MODEL_ID,
+    app,
+    build_live_connect_config,
+    is_thinking_mode,
+    resolve_model_id,
+    resolve_thinking_level,
+)
 from backend.tools import build_tool_declarations, execute_simulated_tool
 from google.genai import types
 
@@ -23,6 +30,15 @@ def test_tool_declarations_are_non_blocking() -> None:
 
 def test_live_connect_config_strictly_38_live_bilingual() -> None:
     assert MODEL_ID == "gemini-3.8-live"
+    assert resolve_model_id("gemini-4-live") == "gemini-4-live"
+    assert resolve_model_id("unknown-model") == "gemini-3.8-live"
+    assert resolve_thinking_level("gemini-3.8-live", "LOW") is None
+    assert resolve_thinking_level("gemini-4-live", None) == "MINIMAL"
+    assert resolve_thinking_level("gemini-4-live", "low") == "LOW"
+    assert is_thinking_mode("gemini-4-live", "MINIMAL") is False
+    assert is_thinking_mode("gemini-4-live", "LOW") is True
+    assert is_thinking_mode("gemini-3.8-live", "LOW") is False
+
     for lang in ("zh", "en"):
         cfg = build_live_connect_config(
             interim_mode="parallel_interim",
@@ -34,6 +50,28 @@ def test_live_connect_config_strictly_38_live_bilingual() -> None:
         assert cfg.thinking_config is None
         assert cfg.input_audio_transcription is not None
         assert cfg.output_audio_transcription is not None
+
+        cfg_g4_min = build_live_connect_config(
+            interim_mode="parallel_interim",
+            voice_name="Aoede",
+            silence_duration_ms=500,
+            lang=lang,
+            model_id="gemini-4-live",
+            thinking_level="MINIMAL",
+        )
+        assert cfg_g4_min.thinking_config is not None
+        assert str(cfg_g4_min.thinking_config.thinking_level).endswith("MINIMAL")
+
+        cfg_g4_low = build_live_connect_config(
+            interim_mode="parallel_interim",
+            voice_name="Aoede",
+            silence_duration_ms=500,
+            lang=lang,
+            model_id="gemini-4-live",
+            thinking_level="LOW",
+        )
+        assert cfg_g4_low.thinking_config is not None
+        assert str(cfg_g4_low.thinking_config.thinking_level).endswith("LOW")
 
 
 def test_simulated_flight_and_hotel_tools() -> None:
