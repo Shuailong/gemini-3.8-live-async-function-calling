@@ -229,6 +229,7 @@ async def live_websocket_endpoint(ws: WebSocket) -> None:
     last_user_speech_end_mono: float | None = None
     in_flight_calls: dict[str, str] = {}
     active_phase: str = "idle"  # idle | interim_speaking | waiting_tool | final_speaking
+    pending_final_after_interim = False
     first_audio_emitted_for_turn = False
     background_tasks: set[asyncio.Task[Any]] = set()
 
@@ -258,7 +259,7 @@ async def live_websocket_endpoint(ws: WebSocket) -> None:
             )
 
             async def run_async_function_call(fc: types.FunctionCall) -> None:
-                nonlocal active_phase, first_audio_emitted_for_turn
+                nonlocal active_phase, first_audio_emitted_for_turn, pending_final_after_interim
                 call_id = fc.id or f"call_{uuid.uuid4().hex[:8]}"
                 func_name = fc.name or "lookup_flight_order"
                 args = dict(fc.args or {})
@@ -337,8 +338,15 @@ async def live_websocket_endpoint(ws: WebSocket) -> None:
                         scheduling_str,
                         types.FunctionResponseScheduling.WHEN_IDLE,
                     )
-                    active_phase = "final_speaking"
-                    first_audio_emitted_for_turn = False
+                    if (
+                        active_phase == "interim_speaking"
+                        and sched_enum == types.FunctionResponseScheduling.WHEN_IDLE
+                    ):
+                        pending_final_after_interim = True
+                    else:
+                        pending_final_after_interim = False
+                        active_phase = "final_speaking"
+                        first_audio_emitted_for_turn = False
                     await session.send_tool_response(
                         function_responses=[
                             types.FunctionResponse(
@@ -365,7 +373,7 @@ async def live_websocket_endpoint(ws: WebSocket) -> None:
                     in_flight_calls.pop(func_name, None)
 
             async def receive_from_gemini() -> None:
-                nonlocal active_phase, first_audio_emitted_for_turn, last_user_speech_end_mono
+                nonlocal active_phase, first_audio_emitted_for_turn, last_user_speech_end_mono, pending_final_after_interim
                 while True:
                     async for msg in session.receive():
                         if msg.tool_call and msg.tool_call.function_calls:
@@ -445,7 +453,10 @@ async def live_websocket_endpoint(ws: WebSocket) -> None:
                         if sc.turn_complete:
                             completed_phase = active_phase
                             first_audio_emitted_for_turn = False
-                            if active_phase == "interim_speaking" and in_flight_calls:
+                            if active_phase == "interim_speaking" and pending_final_after_interim:
+                                pending_final_after_interim = False
+                                active_phase = "final_speaking"
+                            elif active_phase == "interim_speaking" and in_flight_calls:
                                 active_phase = "waiting_tool"
                             elif active_phase == "final_speaking" and not in_flight_calls:
                                 active_phase = "idle"
