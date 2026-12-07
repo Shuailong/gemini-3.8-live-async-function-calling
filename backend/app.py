@@ -44,43 +44,50 @@ LOCATION = os.environ.get("GOOGLE_CLOUD_LOCATION", "us-central1").strip()
 MODEL_ID = "gemini-3.8-live"
 
 
-def build_system_instruction(interim_mode: str) -> str:
-    """Build system instruction for `gemini-3.8-live` tailored to the selected interim response flow."""
+def build_system_instruction(interim_mode: str, lang: str = "zh") -> str:
+    """Build bilingual system instruction for Trip.com flight & hotel voice customer service on `gemini-3.8-live`."""
+    lang_rule = (
+        "Language policy: Respond in the SAME language the caller uses (Natural Mandarin Chinese when spoken to in Chinese, "
+        "natural English when spoken to in English). Keep responses warm, concise, and professional like a senior travel customer support specialist."
+    )
     retry_policy = (
-        "Tool policy: Never fabricate order statuses, ETAs, or flight gates before receiving the FunctionResponse. "
+        "Tool policy: Never fabricate flight gates, delay minutes, hotel confirmation codes, or cancellation policies before receiving the FunctionResponse. "
         "Never issue more than one function call for the same query while a call is already in progress. "
         "If a tool returns retryable=false, report the result directly without retrying."
     )
 
     if interim_mode == "parallel_interim":
+        example_interim = (
+            "'好的，我马上帮您查询这笔机票/酒店订单的最新状态，请稍等几秒钟。'"
+            if lang == "zh"
+            else "'Sure, let me look up your flight or hotel booking right now—give me just a few seconds.'"
+        )
         return (
-            "You are a fast, warm voice assistant running on Gemini 3.8 Flash Live. Follow this exact 3-step protocol:\n"
-            "1. IMMEDIATE FUNCTION CALL ON USER SPEECH END: Whenever the user asks about an order, package, "
-            "shipment, or flight, IMMEDIATELY emit `lookup_order_status` or `check_flight_gate` right away "
+            "You are a fast, warm bilingual travel customer service voice agent (携程机酒语音客服助手) running on Gemini 3.8 Live. "
+            f"{lang_rule}\n"
+            "Follow this exact 3-step protocol:\n"
+            "1. IMMEDIATE FUNCTION CALL ON USER SPEECH END: Whenever the caller asks about a flight, gate, flight delay, rebooking/refund policy, "
+            "or hotel booking, room confirmation, or hotel cancellation policy, IMMEDIATELY emit `lookup_flight_order` or `lookup_hotel_booking` "
             "WITHOUT speaking any words before the tool call so backend execution starts with zero delay.\n"
-            "2. PARALLEL INTERIM RESPONSE: Right after you emit the tool call, you will receive a "
-            "`[SYSTEM_INTERIM_NOTICE]` indicating the tool is running in the background. When you see "
-            "`[SYSTEM_INTERIM_NOTICE]`, DO NOT call any tool again! Simply speak a warm, brief 1-sentence "
-            "interim update to the user (for example: 'Let me check on that order for you right now, give me "
-            "just a few seconds.') while the tool finishes.\n"
-            "3. FINAL GROUNDED RESPONSE: As soon as the `FunctionResponse` arrives in context, speak the "
-            f"exact status, hub or gate, and ETA clearly in 1 to 2 natural sentences. {retry_policy}"
+            "2. PARALLEL INTERIM RESPONSE: Right after you emit the tool call, you will receive a `[SYSTEM_INTERIM_NOTICE]` indicating the tool is "
+            "running in the background. When you see `[SYSTEM_INTERIM_NOTICE]`, DO NOT call any tool again! Simply speak a warm, brief 1-sentence "
+            f"interim reassurance matching the caller's language (for example: {example_interim}) while the lookup finishes.\n"
+            "3. FINAL GROUNDED RESPONSE: As soon as the `FunctionResponse` arrives in context, speak the exact booking/flight status, gate or "
+            f"confirmation code, and change/cancellation policy clearly in 1 to 2 natural sentences. {retry_policy}"
         )
 
     if interim_mode == "native_single_turn":
         return (
-            "You are a fast, warm voice assistant running on Gemini 3.8 Flash Live. "
-            "Whenever the user asks about an order, package, shipment, or flight, speak one short interim sentence "
-            "(for example: 'Checking that for you right now, one moment.') AND call `lookup_order_status` or "
-            "`check_flight_gate` in the same turn. Once the FunctionResponse arrives in context, speak the "
-            f"exact status and ETA clearly. {retry_policy}"
+            f"You are a fast, warm bilingual travel customer service voice agent running on Gemini 3.8 Live. {lang_rule} "
+            "Whenever the caller asks about a flight or hotel booking, speak one short interim reassurance AND call "
+            "`lookup_flight_order` or `lookup_hotel_booking` in the same turn. Once the FunctionResponse arrives in context, "
+            f"speak the grounded status and policy clearly. {retry_policy}"
         )
 
     return (
-        "You are a fast, warm voice assistant running on Gemini 3.8 Flash Live. "
-        "Whenever the user asks about an order, package, shipment, or flight, IMMEDIATELY call "
-        "`lookup_order_status` or `check_flight_gate` without speaking first. Once the FunctionResponse "
-        f"arrives in context, speak the exact status and ETA clearly. {retry_policy}"
+        f"You are a fast, warm bilingual travel customer service voice agent running on Gemini 3.8 Live. {lang_rule} "
+        "Whenever the caller asks about a flight or hotel booking, IMMEDIATELY call `lookup_flight_order` or `lookup_hotel_booking` "
+        f"without speaking first. Once the FunctionResponse arrives in context, speak the grounded status and policy clearly. {retry_policy}"
     )
 
 
@@ -121,9 +128,10 @@ def build_live_connect_config(
     interim_mode: str,
     voice_name: str = "Aoede",
     silence_duration_ms: int = 500,
+    lang: str = "zh",
 ) -> types.LiveConnectConfig:
     """Build LiveConnectConfig for `gemini-3.8-live` on Vertex AI / Agent Platform."""
-    sys_inst = build_system_instruction(interim_mode=interim_mode)
+    sys_inst = build_system_instruction(interim_mode=interim_mode, lang=lang)
     return types.LiveConnectConfig(
         response_modalities=[types.Modality.AUDIO],
         system_instruction=types.Content(parts=[types.Part(text=sys_inst)]),
@@ -187,6 +195,7 @@ async def live_websocket_endpoint(ws: WebSocket) -> None:
     scheduling_str = qp.get("scheduling", "WHEN_IDLE").strip().upper()
     voice_name = qp.get("voice", "Aoede").strip() or "Aoede"
     silence_ms = max(200, min(2000, int(qp.get("silence_ms", "500"))))
+    lang = "en" if qp.get("lang", "zh").strip().lower() == "en" else "zh"
 
     send_lock = asyncio.Lock()
 
@@ -213,6 +222,7 @@ async def live_websocket_endpoint(ws: WebSocket) -> None:
         interim_mode=interim_mode,
         voice_name=voice_name,
         silence_duration_ms=silence_ms,
+        lang=lang,
     )
 
     session_t0 = time.monotonic()
@@ -250,7 +260,7 @@ async def live_websocket_endpoint(ws: WebSocket) -> None:
             async def run_async_function_call(fc: types.FunctionCall) -> None:
                 nonlocal active_phase, first_audio_emitted_for_turn
                 call_id = fc.id or f"call_{uuid.uuid4().hex[:8]}"
-                func_name = fc.name or "lookup_order_status"
+                func_name = fc.name or "lookup_flight_order"
                 args = dict(fc.args or {})
 
                 if func_name in in_flight_calls:
@@ -287,12 +297,17 @@ async def live_websocket_endpoint(ws: WebSocket) -> None:
                         rel_ms=rel_ms(),
                         note="Triggered parallel interim speech while async function sleeps in background.",
                     )
+                    lang_hint = (
+                        "Respond in natural Mandarin Chinese if the caller spoke Chinese, otherwise match the caller's language."
+                        if lang == "zh"
+                        else "Respond in the same language the caller just used (English or Chinese)."
+                    )
                     await session.send_realtime_input(
                         text=(
                             f"[SYSTEM_INTERIM_NOTICE] Background NON_BLOCKING tool `{func_name}` "
-                            f"(call_id={call_id}, args={json.dumps(args)}) is now executing and will take "
-                            f"{sleep_seconds:.0f} seconds. Speak a brief 1-sentence interim update to the user "
-                            "right now so they know you are checking it. Do NOT invoke any tool."
+                            f"(call_id={call_id}, args={json.dumps(args, ensure_ascii=False)}) is now executing and will take "
+                            f"{sleep_seconds:.0f} seconds. Speak a warm, brief 1-sentence interim reassurance to the caller "
+                            f"right now so they know you are checking their booking. {lang_hint} Do NOT invoke any tool."
                         )
                     )
                 else:
@@ -443,7 +458,7 @@ async def live_websocket_endpoint(ws: WebSocket) -> None:
                             )
 
             async def receive_from_browser() -> None:
-                nonlocal last_user_speech_end_mono, sleep_seconds, scheduling_str
+                nonlocal last_user_speech_end_mono, sleep_seconds, scheduling_str, lang
                 while True:
                     raw = await ws.receive_text()
                     data = json.loads(raw)
@@ -482,10 +497,13 @@ async def live_websocket_endpoint(ws: WebSocket) -> None:
                             sleep_seconds = max(0.5, min(20.0, float(data["sleep_seconds"])))
                         if "scheduling" in data:
                             scheduling_str = str(data["scheduling"]).upper()
+                        if "lang" in data:
+                            lang = "en" if str(data["lang"]).strip().lower() == "en" else "zh"
                         await emit(
                             "runtime_params_updated",
                             sleep_seconds=sleep_seconds,
                             scheduling=scheduling_str,
+                            lang=lang,
                             rel_ms=rel_ms(),
                         )
 

@@ -2,10 +2,11 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   Activity,
   CheckCircle2,
-  Clock,
   Cpu,
+  Globe,
   Mic,
   MicOff,
+  Plane,
   Play,
   Power,
   Radio,
@@ -15,21 +16,9 @@ import {
   Volume2,
   Zap,
 } from 'lucide-react';
+import { UI_COPY } from './i18n';
 
-const SAMPLE_PROMPTS = [
-  {
-    label: 'Order ORD-9042 (Pixel Buds Pro 2)',
-    text: 'Can you check the shipping status of my Pixel Buds order ORD-9042?',
-  },
-  {
-    label: 'Order ORD-1088 (Pixel Watch 4)',
-    text: 'Where is my Pixel Watch order ORD-1088 right now?',
-  },
-  {
-    label: 'Flight AI-173 Gate Lookup',
-    text: 'Which gate is flight AI-173 to San Francisco boarding from?',
-  },
-];
+const VOICE_OPTIONS = ['Aoede', 'Kore', 'Puck', 'Charon', 'Fenrir'];
 
 function arrayBufferToBase64(buffer) {
   const bytes = new Uint8Array(buffer);
@@ -51,6 +40,9 @@ function base64ToInt16Array(b64) {
 }
 
 export default function App() {
+  const [lang, setLang] = useState('zh');
+  const t = UI_COPY[lang];
+
   const [connected, setConnected] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const [micActive, setMicActive] = useState(false);
@@ -70,15 +62,15 @@ export default function App() {
     speechEndMs: null,
     speechSource: null,
     userTranscript: '',
-    toolCall: null, // { call_id, name, args, rel_ms, latency_since_speech_end_ms }
+    toolCall: null,
     toolProgress: { elapsed_s: 0, total_s: 5, percent: 0, running: false },
     interimNoticeMs: null,
     interimAudioOnsetMs: null,
     interimTranscript: '',
-    toolResponse: null, // { rel_ms, tool_wall_ms, scheduling, response }
+    toolResponse: null,
     finalAudioOnsetMs: null,
     finalTranscript: '',
-    speakingPhase: null, // 'interim' | 'post_tool_final' | 'assistant' | null
+    speakingPhase: null,
   });
 
   const [conversation, setConversation] = useState([]);
@@ -92,6 +84,11 @@ export default function App() {
   const playbackCtxRef = useRef(null);
   const nextPlayTimeRef = useRef(0);
   const activeSourcesRef = useRef([]);
+
+  useEffect(() => {
+    document.title = t.pageTitle;
+    document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
+  }, [lang, t.pageTitle]);
 
   const pushLog = (badge, detail, relMs) => {
     setEventLog((prev) => [
@@ -213,7 +210,7 @@ export default function App() {
       workletNodeRef.current = null;
     }
     if (mediaStreamRef.current) {
-      mediaStreamRef.current.getTracks().forEach((t) => t.stop());
+      mediaStreamRef.current.getTracks().forEach((tr) => tr.stop());
       mediaStreamRef.current = null;
     }
     if (captureCtxRef.current) {
@@ -226,7 +223,7 @@ export default function App() {
 
   const startMicrophone = async () => {
     if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
-      setErrorBanner('Connect to Gemini 3.8 Flash Live first before starting microphone.');
+      setErrorBanner(t.errConnectFirstMic);
       return;
     }
     setErrorBanner('');
@@ -266,9 +263,9 @@ export default function App() {
 
       source.connect(workletNode);
       setMicActive(true);
-      pushLog('MIC_START', 'Streaming 16 kHz mono PCM to Gemini 3.8 Flash Live', null);
+      pushLog('MIC_START', 'Streaming 16 kHz mono PCM to Gemini 3.8 Live', null);
     } catch (err) {
-      setErrorBanner(`Microphone access error: ${err.message || String(err)}`);
+      setErrorBanner(`${t.errMicAccess}${err.message || String(err)}`);
     }
   };
 
@@ -287,6 +284,7 @@ export default function App() {
       scheduling,
       voice: voiceName,
       silence_ms: '500',
+      lang,
     });
     const wsUrl = `${proto}//${window.location.host}/ws/live?${params.toString()}`;
     const ws = new WebSocket(wsUrl);
@@ -301,7 +299,7 @@ export default function App() {
           setSessionMeta(msg);
           pushLog(
             'CONNECTED',
-            `model=${msg.model_id} | mode=${msg.interim_mode} | sleep=${msg.sleep_seconds}s | sched=${msg.scheduling}`,
+            `model=${msg.model_id} | mode=${msg.interim_mode} | sleep=${msg.sleep_seconds}s | sched=${msg.scheduling} | voice=${msg.voice_name}`,
             0
           );
           break;
@@ -379,7 +377,7 @@ export default function App() {
           }));
           pushLog(
             'TOOL_CALL',
-            `${msg.name}(${JSON.stringify(msg.args)}) [+${msg.latency_since_speech_end_ms ?? 0}ms after speech end] -> sleeping ${msg.sleep_seconds}s`,
+            `${msg.name}(${JSON.stringify(msg.args)}) [+${msg.latency_since_speech_end_ms ?? 0}ms] -> sleep ${msg.sleep_seconds}s`,
             msg.rel_ms
           );
           break;
@@ -389,7 +387,7 @@ export default function App() {
             ...prev,
             interimNoticeMs: msg.rel_ms,
           }));
-          pushLog('INTERIM_REQ', 'Parallel interim speech triggered while function sleeps', msg.rel_ms);
+          pushLog('INTERIM_REQ', 'Parallel interim speech triggered while async booking lookup runs', msg.rel_ms);
           break;
 
         case 'tool_call_progress':
@@ -469,7 +467,9 @@ export default function App() {
           }));
           pushLog(
             'TOOL_RESP',
-            `Attached FunctionResponse (scheduling=${msg.scheduling}, wall=${msg.tool_wall_ms}ms): ${msg.response?.summary || ''}`,
+            `FunctionResponse (${msg.scheduling}, ${msg.tool_wall_ms}ms): ${
+              lang === 'en' ? msg.response?.summary_en || msg.response?.summary || '' : msg.response?.summary_zh || msg.response?.summary || ''
+            }`,
             msg.rel_ms
           );
           break;
@@ -477,7 +477,7 @@ export default function App() {
         case 'interrupted':
           flushPlayback();
           sealLastTurns();
-          pushLog('INTERRUPTED', 'User barge-in interrupted model audio', msg.rel_ms);
+          pushLog('INTERRUPTED', 'Caller barge-in interrupted model audio', msg.rel_ms);
           break;
 
         case 'turn_complete':
@@ -505,7 +505,7 @@ export default function App() {
 
     ws.onerror = () => {
       setConnecting(false);
-      setErrorBanner('WebSocket connection error.');
+      setErrorBanner(t.errWs);
     };
 
     ws.onclose = () => {
@@ -527,21 +527,27 @@ export default function App() {
     setConnected(false);
   };
 
-  const updateRuntimeParams = (nextSleep, nextSched) => {
+  const updateRuntimeParams = (nextSleep, nextSched, nextLang = lang) => {
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
       wsRef.current.send(
         JSON.stringify({
           type: 'update_runtime_params',
           sleep_seconds: nextSleep,
           scheduling: nextSched,
+          lang: nextLang,
         })
       );
     }
   };
 
+  const switchLanguage = (nextLang) => {
+    setLang(nextLang);
+    updateRuntimeParams(sleepSeconds, scheduling, nextLang);
+  };
+
   const sendPrompt = (text) => {
     if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
-      setErrorBanner('Connect to Gemini 3.8 Flash Live first.');
+      setErrorBanner(t.errConnectFirstPrompt);
       return;
     }
     ensurePlaybackContext();
@@ -570,29 +576,62 @@ export default function App() {
       <div className="max-w-7xl mx-auto space-y-5">
         {/* Header */}
         <header className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-slate-900/90 border border-slate-800 rounded-2xl p-5 shadow-lg">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2.5">
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-center gap-2">
               <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
                 <Radio className="w-3.5 h-3.5" />
-                gemini-3.8-live (GA)
+                {t.badgeModel}
+              </span>
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-sky-500/15 text-sky-300 border border-sky-500/30">
+                <Plane className="w-3.5 h-3.5" />
+                {t.badgeScenario}
               </span>
               <span className="text-xs text-slate-400 font-mono">
                 {sessionMeta
-                  ? `Vertex AI • ${sessionMeta.location} • ${sessionMeta.auth_mode.toUpperCase()}`
-                  : 'Vertex AI / Agent Platform • us-central1'}
+                  ? `${t.subtitlePrefix}${sessionMeta.location} • ${sessionMeta.auth_mode.toUpperCase()}`
+                  : `${t.subtitlePrefix}us-central1`}
               </span>
             </div>
             <h1 className="text-xl md:text-2xl font-bold tracking-tight text-white">
-              Gemini 3.8 Flash Live: Parallel Interim Speech + Async Function Call Lab
+              {t.title}
             </h1>
-            <p className="text-sm text-slate-400">
-              Speak into your mic to trigger an immediate <code className="text-indigo-300">NON_BLOCKING</code>{' '}
-              function call with a 5s sleep while Gemini informs you with a parallel interim spoken response, then
-              attaches <code className="text-emerald-300">FunctionResponse</code> to speak the grounded result.
+            <p className="text-sm text-slate-400 leading-relaxed max-w-4xl">
+              {t.subtitle}
             </p>
           </div>
 
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-2.5 shrink-0">
+            {/* Bilingual Toggle */}
+            <div
+              className="inline-flex items-center bg-slate-950 border border-slate-700 rounded-xl p-1 text-xs font-semibold"
+              role="group"
+              aria-label="Language switcher"
+            >
+              <Globe className="w-3.5 h-3.5 text-slate-400 mx-1.5" />
+              <button
+                type="button"
+                onClick={() => switchLanguage('zh')}
+                className={`px-2.5 py-1.5 rounded-lg transition cursor-pointer ${
+                  lang === 'zh'
+                    ? 'bg-indigo-600 text-white shadow-sm'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                中文
+              </button>
+              <button
+                type="button"
+                onClick={() => switchLanguage('en')}
+                className={`px-2.5 py-1.5 rounded-lg transition cursor-pointer ${
+                  lang === 'en'
+                    ? 'bg-indigo-600 text-white shadow-sm'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                EN
+              </button>
+            </div>
+
             {!connected ? (
               <button
                 onClick={connectSession}
@@ -600,7 +639,7 @@ export default function App() {
                 className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl font-semibold text-sm bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white shadow-md shadow-indigo-950/50 transition cursor-pointer"
               >
                 <Power className="w-4 h-4" />
-                {connecting ? 'Connecting...' : 'Connect Live Session'}
+                {connecting ? t.connecting : t.connect}
               </button>
             ) : (
               <button
@@ -608,7 +647,7 @@ export default function App() {
                 className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl font-semibold text-sm bg-rose-600 hover:bg-rose-500 text-white shadow-md transition cursor-pointer"
               >
                 <Power className="w-4 h-4" />
-                Disconnect
+                {t.disconnect}
               </button>
             )}
           </div>
@@ -624,23 +663,21 @@ export default function App() {
         <section className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           {/* Voice Control Card */}
           <div className="lg:col-span-5 bg-slate-900/90 border border-slate-800 rounded-2xl p-5 flex flex-col justify-between space-y-4">
-            <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-400 flex items-center gap-2">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-sm font-semibold tracking-wider text-slate-300 flex items-center gap-2">
                 <Mic className="w-4 h-4 text-indigo-400" />
-                1. Speak to Trigger Async Function Call
+                {t.sec1Title}
               </h2>
               {flowRun.speakingPhase && (
                 <span
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium ${
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium shrink-0 ${
                     flowRun.speakingPhase === 'interim'
                       ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
                       : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
                   }`}
                 >
                   <Volume2 className="w-3.5 h-3.5 animate-pulse" />
-                  {flowRun.speakingPhase === 'interim'
-                    ? 'Speaking Interim Update'
-                    : 'Speaking Tool Result'}
+                  {flowRun.speakingPhase === 'interim' ? t.speakingInterim : t.speakingFinal}
                 </span>
               )}
             </div>
@@ -650,24 +687,24 @@ export default function App() {
                 <button
                   onClick={startMicrophone}
                   disabled={!connected}
-                  className="flex-1 inline-flex items-center justify-center gap-2.5 px-5 py-4 rounded-xl font-semibold text-base bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-800 disabled:text-slate-500 text-white transition cursor-pointer"
+                  className="flex-1 inline-flex items-center justify-center gap-2.5 px-5 py-3.5 rounded-xl font-semibold text-base bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-800 disabled:text-slate-500 text-white transition cursor-pointer"
                 >
                   <Mic className="w-5 h-5" />
-                  Start Speaking (16 kHz Mic)
+                  {t.startMic}
                 </button>
               ) : (
                 <>
                   <button
                     onClick={() => stopMicrophone(true)}
-                    className="flex-1 inline-flex items-center justify-center gap-2.5 px-5 py-4 rounded-xl font-semibold text-base bg-amber-500 hover:bg-amber-400 text-slate-950 transition cursor-pointer"
+                    className="flex-1 inline-flex items-center justify-center gap-2.5 px-5 py-3.5 rounded-xl font-semibold text-base bg-amber-500 hover:bg-amber-400 text-slate-950 transition cursor-pointer"
                   >
                     <Zap className="w-5 h-5" />
-                    Done Speaking (Trigger Now)
+                    {t.doneSpeaking}
                   </button>
                   <button
                     onClick={() => stopMicrophone(false)}
-                    className="inline-flex items-center justify-center gap-2 px-4 py-4 rounded-xl font-medium text-sm bg-slate-800 hover:bg-slate-700 text-slate-200 transition cursor-pointer"
-                    title="Mute without sending audio_stream_end"
+                    className="inline-flex items-center justify-center gap-2 px-4 py-3.5 rounded-xl font-medium text-sm bg-slate-800 hover:bg-slate-700 text-slate-200 transition cursor-pointer"
+                    title={t.muteTooltip}
                   >
                     <MicOff className="w-4 h-4" />
                   </button>
@@ -677,13 +714,9 @@ export default function App() {
 
             {/* Mic Level Meter */}
             <div className="space-y-1.5">
-              <div className="flex justify-between text-xs text-slate-400">
-                <span>
-                  {micActive
-                    ? 'Listening... pause 500ms for auto-VAD or click "Done Speaking" for instant commit'
-                    : 'Try saying: "Check the status of my Pixel Buds order ORD-9042"'}
-                </span>
-                <span className="font-mono">{Math.round(micLevel * 100)}%</span>
+              <div className="flex justify-between gap-2 text-xs text-slate-400">
+                <span>{micActive ? t.micListening : t.micHint}</span>
+                <span className="font-mono shrink-0">{Math.round(micLevel * 100)}%</span>
               </div>
               <div className="h-2 w-full bg-slate-800 rounded-full overflow-hidden">
                 <div
@@ -694,22 +727,24 @@ export default function App() {
             </div>
 
             {/* Quick Test Utterances */}
-            <div className="pt-2 border-t border-slate-800 space-y-2">
-              <div className="text-xs font-medium text-slate-400">
-                Or fire an instant test utterance (same Live WebSocket session):
-              </div>
-              <div className="flex flex-wrap gap-2">
-                {SAMPLE_PROMPTS.map((sp) => (
+            <div className="pt-2 border-t border-slate-800 space-y-2.5">
+              <div className="text-xs font-medium text-slate-400">{t.quickTestTitle}</div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {t.samplePrompts.map((sp) => (
                   <button
-                    key={sp.label}
+                    key={sp.id}
                     disabled={!connected}
                     onClick={() => sendPrompt(sp.text)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-200 border border-slate-700 transition cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-200 border border-slate-700 text-left transition cursor-pointer"
                   >
-                    <Play className="w-3 h-3 text-indigo-400" />
-                    {sp.label}
+                    <Play className="w-3 h-3 text-indigo-400 shrink-0" />
+                    <span className="truncate">{sp.label}</span>
                   </button>
                 ))}
+              </div>
+              <div className="text-[11px] text-slate-400 bg-slate-950/70 border border-slate-800/80 rounded-lg px-2.5 py-1.5 leading-relaxed">
+                <span className="text-sky-300 font-semibold">{t.mockRefLabel}</span>
+                {t.mockRefText}
               </div>
               <form
                 onSubmit={(e) => {
@@ -719,14 +754,14 @@ export default function App() {
                     setCustomPrompt('');
                   }
                 }}
-                className="flex gap-2 pt-1"
+                className="flex gap-2"
               >
                 <input
                   type="text"
                   value={customPrompt}
                   onChange={(e) => setCustomPrompt(e.target.value)}
                   disabled={!connected}
-                  placeholder="Type a custom prompt to test..."
+                  placeholder={t.customPlaceholder}
                   className="flex-1 bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-indigo-500"
                 />
                 <button
@@ -735,7 +770,7 @@ export default function App() {
                   className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white cursor-pointer"
                 >
                   <Send className="w-3.5 h-3.5" />
-                  Send
+                  {t.send}
                 </button>
               </form>
             </div>
@@ -744,35 +779,51 @@ export default function App() {
           {/* Configuration & 4-Stage Parallel Timeline */}
           <div className="lg:col-span-7 bg-slate-900/90 border border-slate-800 rounded-2xl p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-400 flex items-center gap-2">
+              <h2 className="text-sm font-semibold tracking-wider text-slate-300 flex items-center gap-2">
                 <Activity className="w-4 h-4 text-amber-400" />
-                2. Parallel Async Execution & Interim Response Timeline
+                {t.sec2Title}
               </h2>
 
               <div className="flex flex-wrap items-center gap-2 text-xs">
                 <label className="flex items-center gap-1.5 bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5">
-                  <span className="text-slate-400">Mode:</span>
+                  <span className="text-slate-400">{t.modeLabel}</span>
                   <select
                     value={interimMode}
                     disabled={connected}
                     onChange={(e) => setInterimMode(e.target.value)}
                     className="bg-transparent text-slate-100 font-medium focus:outline-none"
-                    title="Disconnect to switch session system instruction mode"
+                    title={t.modeTooltip}
                   >
                     <option value="parallel_interim" className="bg-slate-900">
-                      Immediate Tool + Parallel Interim (Recommended)
+                      {t.modeParallel}
                     </option>
                     <option value="native_single_turn" className="bg-slate-900">
-                      Single-Turn Speech + Tool Call
+                      {t.modeNative}
                     </option>
                     <option value="ui_only_interim" className="bg-slate-900">
-                      Immediate Tool + UI-Only Interim
+                      {t.modeUiOnly}
                     </option>
                   </select>
                 </label>
 
                 <label className="flex items-center gap-1.5 bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5">
-                  <span className="text-slate-400">Tool Sleep:</span>
+                  <span className="text-slate-400">{t.voiceLabel}</span>
+                  <select
+                    value={voiceName}
+                    disabled={connected}
+                    onChange={(e) => setVoiceName(e.target.value)}
+                    className="bg-transparent text-sky-300 font-mono font-semibold focus:outline-none"
+                  >
+                    {VOICE_OPTIONS.map((v) => (
+                      <option key={v} value={v} className="bg-slate-900">
+                        {v}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="flex items-center gap-1.5 bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5">
+                  <span className="text-slate-400">{t.sleepLabel}</span>
                   <select
                     value={sleepSeconds}
                     onChange={(e) => {
@@ -790,7 +841,7 @@ export default function App() {
                 </label>
 
                 <label className="flex items-center gap-1.5 bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5">
-                  <span className="text-slate-400">Scheduling:</span>
+                  <span className="text-slate-400">{t.schedLabel}</span>
                   <select
                     value={scheduling}
                     onChange={(e) => {
@@ -810,7 +861,7 @@ export default function App() {
 
             {/* 4-Stage Pipeline Cards */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              {/* Stage 1: User Speech End */}
+              {/* Stage 1 */}
               <div
                 className={`rounded-xl p-3.5 border ${
                   flowRun.speechEndMs !== null
@@ -821,20 +872,18 @@ export default function App() {
                 <div className="flex items-center justify-between text-xs mb-1">
                   <span className="font-semibold text-indigo-300 flex items-center gap-1.5">
                     <Mic className="w-3.5 h-3.5" />
-                    Stage 1 • User Speech Over
+                    {t.stage1Title}
                   </span>
                   <span className="font-mono text-slate-400">
-                    {flowRun.speechEndMs !== null ? 't = 0.00s' : 'Waiting'}
+                    {flowRun.speechEndMs !== null ? 't = 0.00s' : t.stage1Waiting}
                   </span>
                 </div>
-                <p className="text-xs text-slate-300 line-clamp-2 min-h-[2rem]">
-                  {flowRun.userTranscript
-                    ? `"${flowRun.userTranscript}"`
-                    : 'Waiting for user speech or test prompt...'}
+                <p className="text-xs text-slate-300 line-clamp-2 min-h-[2.25rem]">
+                  {flowRun.userTranscript ? `"${flowRun.userTranscript}"` : t.stage1Placeholder}
                 </p>
               </div>
 
-              {/* Stage 2: Immediate Function Call + 5s Sleep */}
+              {/* Stage 2 */}
               <div
                 className={`rounded-xl p-3.5 border ${
                   flowRun.toolCall
@@ -845,12 +894,12 @@ export default function App() {
                 <div className="flex items-center justify-between text-xs mb-1">
                   <span className="font-semibold text-amber-300 flex items-center gap-1.5">
                     <Cpu className="w-3.5 h-3.5" />
-                    Stage 2 • Async Function Call ({sleepSeconds}s Sleep)
+                    {t.stage2Title(sleepSeconds)}
                   </span>
                   <span className="font-mono text-amber-300">
                     {flowRun.toolCall
                       ? deltaFmt(flowRun.toolCall.rel_ms, flowRun.speechEndMs)
-                      : 'Idle'}
+                      : t.stage2Idle}
                   </span>
                 </div>
                 {flowRun.toolCall ? (
@@ -869,20 +918,18 @@ export default function App() {
                     <div className="flex justify-between text-[11px] font-mono text-slate-400">
                       <span>
                         {flowRun.toolProgress.running
-                          ? `Executing async sleep... ${flowRun.toolProgress.elapsed_s}s / ${flowRun.toolProgress.total_s}s`
-                          : `Completed (${flowRun.toolProgress.total_s}s)`}
+                          ? t.stage2Running(flowRun.toolProgress.elapsed_s, flowRun.toolProgress.total_s)
+                          : t.stage2Done(flowRun.toolProgress.total_s)}
                       </span>
                       <span>{flowRun.toolProgress.percent}%</span>
                     </div>
                   </div>
                 ) : (
-                  <p className="text-xs text-slate-500 min-h-[2rem]">
-                    Triggers immediately after user speech finishes without blocking WebSocket loop.
-                  </p>
+                  <p className="text-xs text-slate-500 min-h-[2.25rem]">{t.stage2Placeholder}</p>
                 )}
               </div>
 
-              {/* Stage 3: Parallel Interim Spoken Response */}
+              {/* Stage 3 */}
               <div
                 className={`rounded-xl p-3.5 border ${
                   flowRun.interimAudioOnsetMs !== null || flowRun.interimTranscript
@@ -893,24 +940,24 @@ export default function App() {
                 <div className="flex items-center justify-between text-xs mb-1">
                   <span className="font-semibold text-sky-300 flex items-center gap-1.5">
                     <Sparkles className="w-3.5 h-3.5" />
-                    Stage 3 • Parallel Interim Response
+                    {t.stage3Title}
                   </span>
                   <span className="font-mono text-sky-300">
                     {flowRun.interimAudioOnsetMs !== null
                       ? deltaFmt(flowRun.interimAudioOnsetMs, flowRun.speechEndMs)
-                      : 'Pending'}
+                      : t.stage3Pending}
                   </span>
                 </div>
                 <p className="text-xs text-slate-200 min-h-[2.25rem]">
                   {flowRun.interimTranscript
                     ? `"${flowRun.interimTranscript.trim()}"`
                     : flowRun.toolProgress.running && interimMode === 'ui_only_interim'
-                    ? 'Checking live status in the background (UI-only interim mode)...'
-                    : 'Spoken in parallel while the 5s function sleep is still running.'}
+                    ? t.stage3UiOnly
+                    : t.stage3Placeholder}
                 </p>
               </div>
 
-              {/* Stage 4: FunctionResponse Attached -> Final Model Speech */}
+              {/* Stage 4 */}
               <div
                 className={`rounded-xl p-3.5 border ${
                   flowRun.toolResponse
@@ -921,22 +968,22 @@ export default function App() {
                 <div className="flex items-center justify-between text-xs mb-1">
                   <span className="font-semibold text-emerald-300 flex items-center gap-1.5">
                     <CheckCircle2 className="w-3.5 h-3.5" />
-                    Stage 4 • Context Attach & Final Speech
+                    {t.stage4Title}
                   </span>
                   <span className="font-mono text-emerald-300">
                     {flowRun.finalAudioOnsetMs !== null
                       ? deltaFmt(flowRun.finalAudioOnsetMs, flowRun.speechEndMs)
                       : flowRun.toolResponse
                       ? deltaFmt(flowRun.toolResponse.rel_ms, flowRun.speechEndMs)
-                      : 'Pending'}
+                      : t.stage4Pending}
                   </span>
                 </div>
                 <p className="text-xs text-slate-200 min-h-[2.25rem]">
                   {flowRun.finalTranscript
                     ? `"${flowRun.finalTranscript.trim()}"`
                     : flowRun.toolResponse
-                    ? `FunctionResponse (${flowRun.toolResponse.scheduling}) attached to context...`
-                    : 'Attaches FunctionResponse after 5s sleep so Gemini speaks the result.'}
+                    ? t.stage4Attached(flowRun.toolResponse.scheduling)
+                    : t.stage4Placeholder}
                 </p>
               </div>
             </div>
@@ -948,23 +995,22 @@ export default function App() {
           {/* Conversation Stream */}
           <div className="lg:col-span-6 bg-slate-900/90 border border-slate-800 rounded-2xl p-5 flex flex-col h-[400px]">
             <div className="flex items-center justify-between mb-3">
-              <h3 className="text-sm font-semibold uppercase tracking-wider text-slate-400 flex items-center gap-2">
+              <h3 className="text-sm font-semibold tracking-wider text-slate-300 flex items-center gap-2">
                 <Volume2 className="w-4 h-4 text-emerald-400" />
-                Live Spoken Conversation Transcript
+                {t.transcriptTitle}
               </h3>
               <button
                 onClick={() => setConversation([])}
                 className="text-xs text-slate-400 hover:text-slate-200 cursor-pointer"
               >
-                Clear
+                {t.clear}
               </button>
             </div>
 
             <div className="flex-1 overflow-y-auto space-y-3 pr-1">
               {conversation.length === 0 ? (
                 <div className="h-full flex items-center justify-center text-sm text-slate-500 text-center px-6">
-                  Connect the session and speak into your microphone (or click a sample utterance) to observe
-                  the interim speech and grounded function response.
+                  {t.transcriptEmpty}
                 </div>
               ) : (
                 conversation.map((turn) => (
@@ -975,15 +1021,15 @@ export default function App() {
                     }`}
                   >
                     <div className="flex items-center gap-2 mb-1 text-[11px] text-slate-400">
-                      <span>{turn.role === 'user' ? 'You' : 'Gemini 3.8 Live'}</span>
+                      <span>{turn.role === 'user' ? t.roleUser : t.roleModel}</span>
                       {turn.phase === 'interim' && (
                         <span className="px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 border border-sky-500/30 font-medium">
-                          Parallel Interim Response
+                          {t.tagInterim}
                         </span>
                       )}
                       {turn.phase === 'post_tool_final' && (
                         <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-medium">
-                          Grounded Function Response
+                          {t.tagFinal}
                         </span>
                       )}
                     </div>
@@ -1009,22 +1055,22 @@ export default function App() {
           {/* Millisecond Wire Telemetry Log */}
           <div className="lg:col-span-6 bg-slate-900/90 border border-slate-800 rounded-2xl p-5 flex flex-col h-[400px]">
             <div className="flex items-center justify-between mb-3">
-              <h3 className="text-sm font-semibold uppercase tracking-wider text-slate-400 flex items-center gap-2">
+              <h3 className="text-sm font-semibold tracking-wider text-slate-300 flex items-center gap-2">
                 <Terminal className="w-4 h-4 text-indigo-400" />
-                Wire Event & Millisecond Latency Log
+                {t.logTitle}
               </h3>
               <button
                 onClick={() => setEventLog([])}
                 className="text-xs text-slate-400 hover:text-slate-200 cursor-pointer"
               >
-                Clear
+                {t.clear}
               </button>
             </div>
 
             <div className="flex-1 overflow-y-auto space-y-1.5 font-mono text-xs pr-1">
               {eventLog.length === 0 ? (
-                <div className="h-full flex items-center justify-center text-slate-500 font-sans text-sm">
-                  Real-time WebSocket frames (`tool_call`, interim onset, 5s sleep, `tool_response`) appear here.
+                <div className="h-full flex items-center justify-center text-slate-500 font-sans text-sm text-center px-6">
+                  {t.logEmpty}
                 </div>
               ) : (
                 eventLog.map((ev) => (

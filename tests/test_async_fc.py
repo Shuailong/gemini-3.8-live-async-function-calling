@@ -1,4 +1,4 @@
-"""Functional and unit tests for the Gemini 3.8 Flash Live Async Function Calling backend."""
+"""Functional and unit tests for the Trip.com bilingual Gemini 3.8 Live Async Function Calling backend."""
 
 from __future__ import annotations
 
@@ -15,41 +15,61 @@ from google.genai import types
 
 def test_tool_declarations_are_non_blocking() -> None:
     decls = build_tool_declarations()
-    assert len(decls) >= 2
+    names = {d.name for d in decls}
+    assert {"lookup_flight_order", "lookup_hotel_booking"}.issubset(names)
     for decl in decls:
         assert decl.behavior == types.Behavior.NON_BLOCKING
 
 
-def test_live_connect_config_strictly_38_live() -> None:
+def test_live_connect_config_strictly_38_live_bilingual() -> None:
     assert MODEL_ID == "gemini-3.8-live"
-    cfg = build_live_connect_config(interim_mode="parallel_interim", voice_name="Aoede", silence_duration_ms=500)
-    assert cfg.response_modalities == [types.Modality.AUDIO]
-    assert cfg.thinking_config is None
-    assert cfg.input_audio_transcription is not None
-    assert cfg.output_audio_transcription is not None
+    for lang in ("zh", "en"):
+        cfg = build_live_connect_config(
+            interim_mode="parallel_interim",
+            voice_name="Aoede",
+            silence_duration_ms=500,
+            lang=lang,
+        )
+        assert cfg.response_modalities == [types.Modality.AUDIO]
+        assert cfg.thinking_config is None
+        assert cfg.input_audio_transcription is not None
+        assert cfg.output_audio_transcription is not None
 
 
-def test_simulated_tool_sleep_and_payload() -> None:
+def test_simulated_flight_and_hotel_tools() -> None:
     ticks: list[tuple[float, float]] = []
 
     async def on_tick(el: float, tot: float) -> None:
         ticks.append((el, tot))
 
     t0 = time.monotonic()
-    res = asyncio.run(
+    flight_res = asyncio.run(
         execute_simulated_tool(
-            name="lookup_order_status",
-            args={"order_query": "ORD-9042"},
+            name="lookup_flight_order",
+            args={"flight_query": "CA925"},
             sleep_seconds=0.6,
             on_tick=on_tick,
         )
     )
     dt = time.monotonic() - t0
     assert dt >= 0.55
-    assert res["status"] == "success"
-    assert res["order_id"] == "ORD-9042"
-    assert res["retryable"] is False
+    assert flight_res["status"] == "success"
+    assert flight_res["flight_number"] == "CA925"
+    assert flight_res["order_id"] == "TRP-FL3019"
+    assert flight_res["retryable"] is False
     assert len(ticks) >= 1
+
+    hotel_res = asyncio.run(
+        execute_simulated_tool(
+            name="lookup_hotel_booking",
+            args={"hotel_query": "TRP-HT9042"},
+            sleep_seconds=0.1,
+        )
+    )
+    assert hotel_res["status"] == "success"
+    assert hotel_res["booking_id"] == "TRP-HT9042"
+    assert hotel_res["confirmation_code"] == "KP-774182"
+    assert hotel_res["retryable"] is False
 
 
 def test_live_websocket_parallel_interim_and_5s_function_call() -> None:
@@ -64,7 +84,7 @@ def test_live_websocket_parallel_interim_and_5s_function_call() -> None:
     assert "project_id" not in body
 
     events: list[dict] = []
-    with client.websocket_connect("/ws/live?interim_mode=parallel_interim&sleep_seconds=5.0&scheduling=WHEN_IDLE") as ws:
+    with client.websocket_connect("/ws/live?interim_mode=parallel_interim&sleep_seconds=5.0&scheduling=WHEN_IDLE&lang=zh") as ws:
         ready = json.loads(ws.receive_text())
         assert ready["type"] == "session_ready"
         assert ready["model_id"] == "gemini-3.8-live"
@@ -73,7 +93,7 @@ def test_live_websocket_parallel_interim_and_5s_function_call() -> None:
         ws.send_text(
             json.dumps({
                 "type": "text_prompt",
-                "text": "Can you check the status of my Pixel Buds order ORD-9042?",
+                "text": "帮我查一下上海飞东京 MU523 航班登机口和退改签政策",
             })
         )
 
@@ -91,7 +111,7 @@ def test_live_websocket_parallel_interim_and_5s_function_call() -> None:
 
             if etype == "tool_call_triggered":
                 saw_tool_call = True
-                assert ev["name"] == "lookup_order_status"
+                assert ev["name"] == "lookup_flight_order"
                 assert ev["sleep_seconds"] == 5.0
             elif etype == "audio_onset" and ev.get("phase") == "interim":
                 if saw_tool_call and not saw_tool_response:
@@ -106,7 +126,7 @@ def test_live_websocket_parallel_interim_and_5s_function_call() -> None:
             elif etype == "turn_complete" and saw_tool_response and saw_final_audio:
                 saw_final_turn_complete = True
 
-        assert saw_tool_call, "Expected immediate lookup_order_status tool_call"
+        assert saw_tool_call, "Expected immediate lookup_flight_order tool_call"
         assert saw_interim_audio_during_sleep, "Expected interim speech audio while 5s tool sleep was still in flight"
         assert saw_tool_response, "Expected FunctionResponse attached after 5s sleep"
         assert saw_final_audio, "Expected final spoken response grounded in FunctionResponse"
@@ -117,7 +137,7 @@ def test_spoken_16khz_pcm_stream_and_speech_end_handling() -> None:
     """Verify 16 kHz PCM audio_chunk streaming and Hybrid VAD speech_end commit frame over /ws/live."""
     client = TestClient(app)
     silent_frame_b64 = base64.b64encode(b"\x01\x00" * 512).decode("ascii")
-    with client.websocket_connect("/ws/live?interim_mode=parallel_interim&sleep_seconds=1.0") as ws:
+    with client.websocket_connect("/ws/live?interim_mode=parallel_interim&sleep_seconds=1.0&lang=en") as ws:
         ready = json.loads(ws.receive_text())
         assert ready["type"] == "session_ready"
 
