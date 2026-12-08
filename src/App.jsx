@@ -6,12 +6,14 @@ import {
   Globe,
   Mic,
   MicOff,
+  Moon,
   Plane,
   Play,
   Power,
   Radio,
   Send,
   Sparkles,
+  Sun,
   Terminal,
   Volume2,
   Zap,
@@ -42,6 +44,17 @@ function base64ToInt16Array(b64) {
 export default function App() {
   const [lang, setLang] = useState('zh');
   const t = UI_COPY[lang];
+  const [theme, setTheme] = useState(() => {
+    try {
+      const param = new URLSearchParams(window.location.search).get('theme');
+      if (param === 'light' || param === 'dark') return param;
+      const saved = window.localStorage.getItem('trip_demo_theme');
+      if (saved === 'light' || saved === 'dark') return saved;
+    } catch {
+      // ignore storage access issues
+    }
+    return 'light';
+  });
 
   const [connected, setConnected] = useState(false);
   const [connecting, setConnecting] = useState(false);
@@ -97,6 +110,17 @@ export default function App() {
     document.title = t.pageTitle;
     document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
   }, [lang, t.pageTitle]);
+
+  useEffect(() => {
+    const isDark = theme === 'dark';
+    document.documentElement.classList.toggle('dark', isDark);
+    document.documentElement.style.colorScheme = theme;
+    try {
+      window.localStorage.setItem('trip_demo_theme', theme);
+    } catch {
+      // ignore storage access issues
+    }
+  }, [theme]);
 
   useEffect(() => {
     fetch('/api/health')
@@ -610,27 +634,27 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 p-4 md:p-6">
+    <div className="min-h-screen bg-gradient-to-b from-slate-50 via-sky-50/40 to-slate-100 text-slate-900 dark:from-slate-950 dark:via-slate-950 dark:to-slate-950 dark:text-slate-100 p-4 md:p-6 transition-colors">
       <div className="max-w-7xl mx-auto space-y-5">
         {/* Header */}
-        <header className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-slate-900/90 border border-slate-800 rounded-2xl p-5 shadow-lg">
+        <header className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white/95 dark:bg-slate-900/90 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-5 shadow-sm shadow-slate-200/70 dark:shadow-lg dark:shadow-black/40">
           <div className="space-y-1.5">
             <div className="flex flex-wrap items-center gap-2">
               <span
                 className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold border ${
                   isGemini4
-                    ? 'bg-violet-500/15 text-violet-300 border-violet-500/35'
-                    : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                    ? 'bg-violet-50 text-violet-700 border-violet-200 dark:bg-violet-500/15 dark:text-violet-300 dark:border-violet-500/35'
+                    : 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30'
                 }`}
               >
                 <Radio className="w-3.5 h-3.5" />
                 {isGemini4 ? t.badgeModel4 : t.badgeModel38}
               </span>
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-sky-500/15 text-sky-300 border border-sky-500/30">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-sky-50 text-sky-700 border border-sky-200 dark:bg-sky-500/15 dark:text-sky-300 dark:border-sky-500/30">
                 <Plane className="w-3.5 h-3.5" />
                 {t.badgeScenario}
               </span>
-              <span className="text-xs text-slate-400 font-mono">
+              <span className="text-xs text-slate-500 dark:text-slate-400 font-mono">
                 {sessionMeta
                   ? `${sessionMeta.model_id === 'gemini-4-live' ? t.subtitlePrefixGeminiApi : t.subtitlePrefixVertex}${sessionMeta.location} • ${sessionMeta.auth_mode.toUpperCase()}`
                   : isGemini4
@@ -638,29 +662,61 @@ export default function App() {
                   : `${t.subtitlePrefixVertex}us-central1`}
               </span>
             </div>
-            <h1 className="text-xl md:text-2xl font-bold tracking-tight text-white">
+            <h1 className="text-xl md:text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
               {t.title}
             </h1>
-            <p className="text-sm text-slate-400 leading-relaxed max-w-4xl">
+            <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed max-w-4xl">
               {t.subtitle}
             </p>
           </div>
 
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            {/* Light / Dark Theme Toggle */}
+            <div
+              className="inline-flex items-center bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 rounded-xl p-1 text-xs font-semibold"
+              role="group"
+              aria-label={t.themeAria}
+            >
+              <button
+                type="button"
+                onClick={() => setTheme('light')}
+                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg transition cursor-pointer ${
+                  theme === 'light'
+                    ? 'bg-white text-slate-900 shadow-xs ring-1 ring-slate-200/80'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <Sun className="w-3.5 h-3.5 text-amber-500" />
+                {t.themeLight}
+              </button>
+              <button
+                type="button"
+                onClick={() => setTheme('dark')}
+                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg transition cursor-pointer ${
+                  theme === 'dark'
+                    ? 'bg-indigo-600 text-white shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Moon className="w-3.5 h-3.5" />
+                {t.themeDark}
+              </button>
+            </div>
+
             {/* Bilingual Toggle */}
             <div
-              className="inline-flex items-center bg-slate-950 border border-slate-700 rounded-xl p-1 text-xs font-semibold"
+              className="inline-flex items-center bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 rounded-xl p-1 text-xs font-semibold"
               role="group"
               aria-label="Language switcher"
             >
-              <Globe className="w-3.5 h-3.5 text-slate-400 mx-1.5" />
+              <Globe className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 mx-1.5" />
               <button
                 type="button"
                 onClick={() => switchLanguage('zh')}
                 className={`px-2.5 py-1.5 rounded-lg transition cursor-pointer ${
                   lang === 'zh'
-                    ? 'bg-indigo-600 text-white shadow-sm'
-                    : 'text-slate-400 hover:text-slate-200'
+                    ? 'bg-blue-600 dark:bg-indigo-600 text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
                 }`}
               >
                 中文
@@ -670,8 +726,8 @@ export default function App() {
                 onClick={() => switchLanguage('en')}
                 className={`px-2.5 py-1.5 rounded-lg transition cursor-pointer ${
                   lang === 'en'
-                    ? 'bg-indigo-600 text-white shadow-sm'
-                    : 'text-slate-400 hover:text-slate-200'
+                    ? 'bg-blue-600 dark:bg-indigo-600 text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
                 }`}
               >
                 EN
@@ -682,7 +738,7 @@ export default function App() {
               <button
                 onClick={connectSession}
                 disabled={connecting}
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl font-semibold text-sm bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white shadow-md shadow-indigo-950/50 transition cursor-pointer"
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl font-semibold text-sm bg-blue-600 hover:bg-blue-700 dark:bg-indigo-600 dark:hover:bg-indigo-500 disabled:opacity-50 text-white shadow-sm shadow-blue-600/20 dark:shadow-md dark:shadow-indigo-950/50 transition cursor-pointer"
               >
                 <Power className="w-4 h-4" />
                 {connecting ? t.connecting : t.connect}
@@ -690,7 +746,7 @@ export default function App() {
             ) : (
               <button
                 onClick={disconnectSession}
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl font-semibold text-sm bg-rose-600 hover:bg-rose-500 text-white shadow-md transition cursor-pointer"
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl font-semibold text-sm bg-rose-600 hover:bg-rose-700 dark:hover:bg-rose-500 text-white shadow-sm transition cursor-pointer"
               >
                 <Power className="w-4 h-4" />
                 {t.disconnect}
@@ -700,7 +756,7 @@ export default function App() {
         </header>
 
         {errorBanner && (
-          <div className="bg-rose-950/70 border border-rose-700/60 text-rose-200 px-4 py-3 rounded-xl text-sm">
+          <div className="bg-rose-50 dark:bg-rose-950/70 border border-rose-200 dark:border-rose-700/60 text-rose-800 dark:text-rose-200 px-4 py-3 rounded-xl text-sm">
             {errorBanner}
           </div>
         )}
@@ -708,18 +764,18 @@ export default function App() {
         {/* Controls + Microphone Bar */}
         <section className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           {/* Voice Control Card */}
-          <div className="lg:col-span-5 bg-slate-900/90 border border-slate-800 rounded-2xl p-5 flex flex-col justify-between space-y-4">
+          <div className="lg:col-span-5 bg-white/95 dark:bg-slate-900/90 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-5 shadow-sm shadow-slate-200/60 dark:shadow-none flex flex-col justify-between space-y-4">
             <div className="flex items-center justify-between gap-2">
-              <h2 className="text-sm font-semibold tracking-wider text-slate-300 flex items-center gap-2">
-                <Mic className="w-4 h-4 text-indigo-400" />
+              <h2 className="text-sm font-semibold tracking-wider text-slate-800 dark:text-slate-300 flex items-center gap-2">
+                <Mic className="w-4 h-4 text-blue-600 dark:text-indigo-400" />
                 {t.sec1Title}
               </h2>
               {flowRun.speakingPhase && (
                 <span
                   className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium shrink-0 ${
                     flowRun.speakingPhase === 'interim'
-                      ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
-                      : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                      ? 'bg-amber-50 text-amber-700 border border-amber-300 dark:bg-amber-500/20 dark:text-amber-300 dark:border-amber-500/40'
+                      : 'bg-emerald-50 text-emerald-700 border border-emerald-300 dark:bg-emerald-500/20 dark:text-emerald-300 dark:border-emerald-500/40'
                   }`}
                 >
                   <Volume2 className="w-3.5 h-3.5 animate-pulse" />
@@ -733,7 +789,7 @@ export default function App() {
                 <button
                   onClick={startMicrophone}
                   disabled={!connected}
-                  className="flex-1 inline-flex items-center justify-center gap-2.5 px-5 py-3.5 rounded-xl font-semibold text-base bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-800 disabled:text-slate-500 text-white transition cursor-pointer"
+                  className="flex-1 inline-flex items-center justify-center gap-2.5 px-5 py-3.5 rounded-xl font-semibold text-base bg-emerald-600 hover:bg-emerald-700 dark:hover:bg-emerald-500 disabled:bg-slate-100 disabled:text-slate-400 disabled:border disabled:border-slate-200 dark:disabled:bg-slate-800 dark:disabled:text-slate-500 dark:disabled:border-transparent text-white shadow-xs transition cursor-pointer"
                 >
                   <Mic className="w-5 h-5" />
                   {t.startMic}
@@ -742,14 +798,14 @@ export default function App() {
                 <>
                   <button
                     onClick={() => stopMicrophone(true)}
-                    className="flex-1 inline-flex items-center justify-center gap-2.5 px-5 py-3.5 rounded-xl font-semibold text-base bg-amber-500 hover:bg-amber-400 text-slate-950 transition cursor-pointer"
+                    className="flex-1 inline-flex items-center justify-center gap-2.5 px-5 py-3.5 rounded-xl font-semibold text-base bg-amber-500 hover:bg-amber-400 text-slate-950 shadow-xs transition cursor-pointer"
                   >
                     <Zap className="w-5 h-5" />
                     {t.doneSpeaking}
                   </button>
                   <button
                     onClick={() => stopMicrophone(false)}
-                    className="inline-flex items-center justify-center gap-2 px-4 py-3.5 rounded-xl font-medium text-sm bg-slate-800 hover:bg-slate-700 text-slate-200 transition cursor-pointer"
+                    className="inline-flex items-center justify-center gap-2 px-4 py-3.5 rounded-xl font-medium text-sm bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 dark:border-transparent transition cursor-pointer"
                     title={t.muteTooltip}
                   >
                     <MicOff className="w-4 h-4" />
@@ -760,36 +816,36 @@ export default function App() {
 
             {/* Mic Level Meter */}
             <div className="space-y-1.5">
-              <div className="flex justify-between gap-2 text-xs text-slate-400">
+              <div className="flex justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
                 <span>{micActive ? t.micListening : t.micHint}</span>
                 <span className="font-mono shrink-0">{Math.round(micLevel * 100)}%</span>
               </div>
-              <div className="h-2 w-full bg-slate-800 rounded-full overflow-hidden">
+              <div className="h-2 w-full bg-slate-200/80 dark:bg-slate-800 rounded-full overflow-hidden">
                 <div
-                  className="h-full bg-emerald-400 transition-all duration-75"
+                  className="h-full bg-emerald-500 dark:bg-emerald-400 transition-all duration-75"
                   style={{ width: `${Math.round(micLevel * 100)}%` }}
                 />
               </div>
             </div>
 
             {/* Quick Test Utterances */}
-            <div className="pt-2 border-t border-slate-800 space-y-2.5">
-              <div className="text-xs font-medium text-slate-400">{t.quickTestTitle}</div>
+            <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
+              <div className="text-xs font-medium text-slate-600 dark:text-slate-400">{t.quickTestTitle}</div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 {t.samplePrompts.map((sp) => (
                   <button
                     key={sp.id}
                     disabled={!connected}
                     onClick={() => sendPrompt(sp.text)}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-200 border border-slate-700 text-left transition cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium bg-slate-50 hover:bg-blue-50/80 hover:border-blue-300 hover:text-blue-900 disabled:opacity-70 disabled:hover:bg-slate-50 disabled:hover:border-slate-200 disabled:hover:text-slate-700 text-slate-700 border border-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 dark:hover:border-slate-600 dark:hover:text-slate-100 dark:disabled:opacity-50 dark:text-slate-200 dark:border-slate-700 text-left transition cursor-pointer"
                   >
-                    <Play className="w-3 h-3 text-indigo-400 shrink-0" />
+                    <Play className="w-3 h-3 text-blue-600 dark:text-indigo-400 shrink-0" />
                     <span className="truncate">{sp.label}</span>
                   </button>
                 ))}
               </div>
-              <div className="text-[11px] text-slate-400 bg-slate-950/70 border border-slate-800/80 rounded-lg px-2.5 py-1.5 leading-relaxed">
-                <span className="text-sky-300 font-semibold">{t.mockRefLabel}</span>
+              <div className="text-[11px] text-slate-600 dark:text-slate-400 bg-sky-50/70 dark:bg-slate-950/70 border border-sky-200/80 dark:border-slate-800/80 rounded-lg px-2.5 py-1.5 leading-relaxed">
+                <span className="text-sky-700 dark:text-sky-300 font-semibold">{t.mockRefLabel}</span>
                 {t.mockRefText}
               </div>
               <form
@@ -808,12 +864,12 @@ export default function App() {
                   onChange={(e) => setCustomPrompt(e.target.value)}
                   disabled={!connected}
                   placeholder={t.customPlaceholder}
-                  className="flex-1 bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-indigo-500"
+                  className="flex-1 bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-800 rounded-lg px-3 py-1.5 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 disabled:bg-slate-50 dark:disabled:bg-slate-950 focus:outline-none focus:border-blue-500 dark:focus:border-indigo-500 focus:ring-2 focus:ring-blue-500/15 dark:focus:ring-0"
                 />
                 <button
                   type="submit"
                   disabled={!connected || !customPrompt.trim()}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white cursor-pointer"
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium bg-blue-600 hover:bg-blue-700 dark:bg-indigo-600 dark:hover:bg-indigo-500 disabled:opacity-45 text-white cursor-pointer"
                 >
                   <Send className="w-3.5 h-3.5" />
                   {t.send}
@@ -823,32 +879,34 @@ export default function App() {
           </div>
 
           {/* Configuration & 4-Stage Parallel Timeline */}
-          <div className="lg:col-span-7 bg-slate-900/90 border border-slate-800 rounded-2xl p-5 space-y-4">
+          <div className="lg:col-span-7 bg-white/95 dark:bg-slate-900/90 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-5 shadow-sm shadow-slate-200/60 dark:shadow-none space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <h2 className="text-sm font-semibold tracking-wider text-slate-300 flex items-center gap-2">
-                <Activity className="w-4 h-4 text-amber-400" />
+              <h2 className="text-sm font-semibold tracking-wider text-slate-800 dark:text-slate-300 flex items-center gap-2">
+                <Activity className="w-4 h-4 text-amber-500 dark:text-amber-400" />
                 {t.sec2Title}
               </h2>
 
               <div className="flex flex-wrap items-center gap-2 text-xs">
-                <label className="flex items-center gap-1.5 bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5">
-                  <span className="text-slate-400">{t.modelLabel}</span>
+                <label className="flex items-center gap-1.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-1.5">
+                  <span className="text-slate-500 dark:text-slate-400">{t.modelLabel}</span>
                   <select
                     value={modelId}
                     disabled={connected}
                     onChange={(e) => setModelId(e.target.value)}
                     className={`bg-transparent font-semibold focus:outline-none ${
-                      isGemini4 ? 'text-violet-300' : 'text-emerald-300'
+                      isGemini4
+                        ? 'text-violet-700 dark:text-violet-300'
+                        : 'text-emerald-700 dark:text-emerald-300'
                     }`}
                     title={t.modelTooltip}
                   >
-                    <option value="gemini-3.8-live" className="bg-slate-900">
+                    <option value="gemini-3.8-live" className="bg-white text-slate-900 dark:bg-slate-900 dark:text-slate-100">
                       {t.modelOpt38}
                     </option>
                     <option
                       value="gemini-4-live"
                       disabled={!gemini4Enabled}
-                      className="bg-slate-900"
+                      className="bg-white text-slate-900 dark:bg-slate-900 dark:text-slate-100"
                     >
                       {gemini4Enabled ? t.modelOpt4 : t.modelOpt4Disabled}
                     </option>
@@ -856,25 +914,25 @@ export default function App() {
                 </label>
 
                 {isGemini4 && (
-                  <label className="flex items-center gap-1.5 bg-slate-950 border border-violet-800/60 rounded-lg px-2.5 py-1.5">
-                    <span className="text-slate-400">{t.thinkingLabel}</span>
+                  <label className="flex items-center gap-1.5 bg-violet-50/70 dark:bg-slate-950 border border-violet-200 dark:border-violet-800/60 rounded-lg px-2.5 py-1.5">
+                    <span className="text-slate-500 dark:text-slate-400">{t.thinkingLabel}</span>
                     <select
                       value={thinkingLevel}
                       disabled={connected}
                       onChange={(e) => setThinkingLevel(e.target.value)}
-                      className="bg-transparent text-violet-300 font-mono font-semibold focus:outline-none"
+                      className="bg-transparent text-violet-700 dark:text-violet-300 font-mono font-semibold focus:outline-none"
                       title={t.modelTooltip}
                     >
-                      <option value="MINIMAL" className="bg-slate-900">
+                      <option value="MINIMAL" className="bg-white text-slate-900 dark:bg-slate-900 dark:text-slate-100">
                         {t.thinkingMinimal}
                       </option>
-                      <option value="LOW" className="bg-slate-900">
+                      <option value="LOW" className="bg-white text-slate-900 dark:bg-slate-900 dark:text-slate-100">
                         {t.thinkingLow}
                       </option>
-                      <option value="MEDIUM" className="bg-slate-900">
+                      <option value="MEDIUM" className="bg-white text-slate-900 dark:bg-slate-900 dark:text-slate-100">
                         {t.thinkingMedium}
                       </option>
-                      <option value="HIGH" className="bg-slate-900">
+                      <option value="HIGH" className="bg-white text-slate-900 dark:bg-slate-900 dark:text-slate-100">
                         {t.thinkingHigh}
                       </option>
                     </select>
@@ -882,51 +940,51 @@ export default function App() {
                 )}
 
                 {isThinkingMode ? (
-                  <span className="inline-flex items-center gap-1.5 bg-violet-950/60 border border-violet-700/50 text-violet-200 rounded-lg px-2.5 py-1.5 font-medium">
-                    <Sparkles className="w-3.5 h-3.5 text-violet-400" />
+                  <span className="inline-flex items-center gap-1.5 bg-violet-50 dark:bg-violet-950/60 border border-violet-200 dark:border-violet-700/50 text-violet-800 dark:text-violet-200 rounded-lg px-2.5 py-1.5 font-medium">
+                    <Sparkles className="w-3.5 h-3.5 text-violet-600 dark:text-violet-400" />
                     {t.nativeThinkingPill}
                   </span>
                 ) : (
-                  <label className="flex items-center gap-1.5 bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5">
-                    <span className="text-slate-400">{t.modeLabel}</span>
+                  <label className="flex items-center gap-1.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-1.5">
+                    <span className="text-slate-500 dark:text-slate-400">{t.modeLabel}</span>
                     <select
                       value={interimMode}
                       disabled={connected}
                       onChange={(e) => setInterimMode(e.target.value)}
-                      className="bg-transparent text-slate-100 font-medium focus:outline-none"
+                      className="bg-transparent text-slate-800 dark:text-slate-100 font-medium focus:outline-none"
                       title={t.modeTooltip}
                     >
-                      <option value="parallel_interim" className="bg-slate-900">
+                      <option value="parallel_interim" className="bg-white text-slate-900 dark:bg-slate-900 dark:text-slate-100">
                         {t.modeParallel}
                       </option>
-                      <option value="native_single_turn" className="bg-slate-900">
+                      <option value="native_single_turn" className="bg-white text-slate-900 dark:bg-slate-900 dark:text-slate-100">
                         {t.modeNative}
                       </option>
-                      <option value="ui_only_interim" className="bg-slate-900">
+                      <option value="ui_only_interim" className="bg-white text-slate-900 dark:bg-slate-900 dark:text-slate-100">
                         {t.modeUiOnly}
                       </option>
                     </select>
                   </label>
                 )}
 
-                <label className="flex items-center gap-1.5 bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5">
-                  <span className="text-slate-400">{t.voiceLabel}</span>
+                <label className="flex items-center gap-1.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-1.5">
+                  <span className="text-slate-500 dark:text-slate-400">{t.voiceLabel}</span>
                   <select
                     value={voiceName}
                     disabled={connected}
                     onChange={(e) => setVoiceName(e.target.value)}
-                    className="bg-transparent text-sky-300 font-mono font-semibold focus:outline-none"
+                    className="bg-transparent text-sky-700 dark:text-sky-300 font-mono font-semibold focus:outline-none"
                   >
                     {VOICE_OPTIONS.map((v) => (
-                      <option key={v} value={v} className="bg-slate-900">
+                      <option key={v} value={v} className="bg-white text-slate-900 dark:bg-slate-900 dark:text-slate-100">
                         {v}
                       </option>
                     ))}
                   </select>
                 </label>
 
-                <label className="flex items-center gap-1.5 bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5">
-                  <span className="text-slate-400">{t.sleepLabel}</span>
+                <label className="flex items-center gap-1.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-1.5">
+                  <span className="text-slate-500 dark:text-slate-400">{t.sleepLabel}</span>
                   <select
                     value={sleepSeconds}
                     onChange={(e) => {
@@ -934,18 +992,18 @@ export default function App() {
                       setSleepSeconds(val);
                       updateRuntimeParams(val, scheduling);
                     }}
-                    className="bg-transparent text-amber-300 font-mono font-semibold focus:outline-none"
+                    className="bg-transparent text-amber-700 dark:text-amber-300 font-mono font-semibold focus:outline-none"
                   >
-                    <option value={3} className="bg-slate-900">3.0s</option>
-                    <option value={5} className="bg-slate-900">5.0s</option>
-                    <option value={8} className="bg-slate-900">8.0s</option>
-                    <option value={10} className="bg-slate-900">10.0s</option>
+                    <option value={3} className="bg-white text-slate-900 dark:bg-slate-900 dark:text-slate-100">3.0s</option>
+                    <option value={5} className="bg-white text-slate-900 dark:bg-slate-900 dark:text-slate-100">5.0s</option>
+                    <option value={8} className="bg-white text-slate-900 dark:bg-slate-900 dark:text-slate-100">8.0s</option>
+                    <option value={10} className="bg-white text-slate-900 dark:bg-slate-900 dark:text-slate-100">10.0s</option>
                   </select>
                 </label>
 
                 {!isThinkingMode && (
-                  <label className="flex items-center gap-1.5 bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5">
-                    <span className="text-slate-400">{t.schedLabel}</span>
+                  <label className="flex items-center gap-1.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-1.5">
+                    <span className="text-slate-500 dark:text-slate-400">{t.schedLabel}</span>
                     <select
                       value={scheduling}
                       onChange={(e) => {
@@ -953,11 +1011,11 @@ export default function App() {
                         setScheduling(val);
                         updateRuntimeParams(sleepSeconds, val);
                       }}
-                      className="bg-transparent text-emerald-300 font-mono font-semibold focus:outline-none"
+                      className="bg-transparent text-emerald-700 dark:text-emerald-300 font-mono font-semibold focus:outline-none"
                     >
-                      <option value="WHEN_IDLE" className="bg-slate-900">WHEN_IDLE</option>
-                      <option value="INTERRUPT" className="bg-slate-900">INTERRUPT</option>
-                      <option value="SILENT" className="bg-slate-900">SILENT</option>
+                      <option value="WHEN_IDLE" className="bg-white text-slate-900 dark:bg-slate-900 dark:text-slate-100">WHEN_IDLE</option>
+                      <option value="INTERRUPT" className="bg-white text-slate-900 dark:bg-slate-900 dark:text-slate-100">INTERRUPT</option>
+                      <option value="SILENT" className="bg-white text-slate-900 dark:bg-slate-900 dark:text-slate-100">SILENT</option>
                     </select>
                   </label>
                 )}
@@ -968,40 +1026,46 @@ export default function App() {
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               {/* Stage 1 */}
               <div
-                className={`rounded-xl p-3.5 border ${
+                className={`rounded-xl p-3.5 border transition-colors ${
                   flowRun.speechEndMs !== null
-                    ? 'bg-slate-950/90 border-indigo-500/40'
-                    : 'bg-slate-950/40 border-slate-800/80'
+                    ? 'bg-blue-50/70 border-blue-300 dark:bg-slate-950/90 dark:border-indigo-500/40'
+                    : 'bg-slate-50/90 border-slate-200/90 dark:bg-slate-950/40 dark:border-slate-800/80'
                 }`}
               >
                 <div className="flex items-center justify-between text-xs mb-1">
-                  <span className="font-semibold text-indigo-300 flex items-center gap-1.5">
+                  <span className="font-semibold text-blue-700 dark:text-indigo-300 flex items-center gap-1.5">
                     <Mic className="w-3.5 h-3.5" />
                     {t.stage1Title}
                   </span>
-                  <span className="font-mono text-slate-400">
+                  <span className="font-mono text-slate-500 dark:text-slate-400">
                     {flowRun.speechEndMs !== null ? 't = 0.00s' : t.stage1Waiting}
                   </span>
                 </div>
-                <p className="text-xs text-slate-300 line-clamp-2 min-h-[2.25rem]">
+                <p
+                  className={`text-xs line-clamp-2 min-h-[2.25rem] ${
+                    flowRun.userTranscript
+                      ? 'text-slate-800 dark:text-slate-200'
+                      : 'text-slate-500 dark:text-slate-400'
+                  }`}
+                >
                   {flowRun.userTranscript ? `"${flowRun.userTranscript}"` : t.stage1Placeholder}
                 </p>
               </div>
 
               {/* Stage 2 */}
               <div
-                className={`rounded-xl p-3.5 border ${
+                className={`rounded-xl p-3.5 border transition-colors ${
                   flowRun.toolCall
-                    ? 'bg-slate-950/90 border-amber-500/50'
-                    : 'bg-slate-950/40 border-slate-800/80'
+                    ? 'bg-amber-50/70 border-amber-300 dark:bg-slate-950/90 dark:border-amber-500/50'
+                    : 'bg-slate-50/90 border-slate-200/90 dark:bg-slate-950/40 dark:border-slate-800/80'
                 }`}
               >
                 <div className="flex items-center justify-between text-xs mb-1">
-                  <span className="font-semibold text-amber-300 flex items-center gap-1.5">
+                  <span className="font-semibold text-amber-700 dark:text-amber-300 flex items-center gap-1.5">
                     <Cpu className="w-3.5 h-3.5" />
                     {t.stage2Title(sleepSeconds)}
                   </span>
-                  <span className="font-mono text-amber-300">
+                  <span className="font-mono text-amber-700 dark:text-amber-300">
                     {flowRun.toolCall
                       ? deltaFmt(flowRun.toolCall.rel_ms, flowRun.speechEndMs)
                       : t.stage2Idle}
@@ -1009,18 +1073,20 @@ export default function App() {
                 </div>
                 {flowRun.toolCall ? (
                   <div className="space-y-1.5">
-                    <div className="text-xs font-mono text-slate-200 truncate">
+                    <div className="text-xs font-mono text-slate-800 dark:text-slate-200 truncate">
                       {flowRun.toolCall.name}({JSON.stringify(flowRun.toolCall.args)})
                     </div>
-                    <div className="w-full h-2 bg-slate-800 rounded-full overflow-hidden">
+                    <div className="w-full h-2 bg-slate-200 dark:bg-slate-800 rounded-full overflow-hidden">
                       <div
                         className={`h-full transition-all duration-300 ${
-                          flowRun.toolProgress.running ? 'bg-amber-400' : 'bg-emerald-400'
+                          flowRun.toolProgress.running
+                            ? 'bg-amber-500 dark:bg-amber-400'
+                            : 'bg-emerald-500 dark:bg-emerald-400'
                         }`}
                         style={{ width: `${flowRun.toolProgress.percent}%` }}
                       />
                     </div>
-                    <div className="flex justify-between text-[11px] font-mono text-slate-400">
+                    <div className="flex justify-between text-[11px] font-mono text-slate-500 dark:text-slate-400">
                       <span>
                         {flowRun.toolProgress.running
                           ? t.stage2Running(flowRun.toolProgress.elapsed_s, flowRun.toolProgress.total_s)
@@ -1036,24 +1102,30 @@ export default function App() {
 
               {/* Stage 3 */}
               <div
-                className={`rounded-xl p-3.5 border ${
+                className={`rounded-xl p-3.5 border transition-colors ${
                   flowRun.interimAudioOnsetMs !== null || flowRun.interimTranscript
-                    ? 'bg-slate-950/90 border-sky-500/50'
-                    : 'bg-slate-950/40 border-slate-800/80'
+                    ? 'bg-sky-50/75 border-sky-300 dark:bg-slate-950/90 dark:border-sky-500/50'
+                    : 'bg-slate-50/90 border-slate-200/90 dark:bg-slate-950/40 dark:border-slate-800/80'
                 }`}
               >
                 <div className="flex items-center justify-between text-xs mb-1">
-                  <span className="font-semibold text-sky-300 flex items-center gap-1.5">
+                  <span className="font-semibold text-sky-700 dark:text-sky-300 flex items-center gap-1.5">
                     <Sparkles className="w-3.5 h-3.5" />
                     {t.stage3Title}
                   </span>
-                  <span className="font-mono text-sky-300">
+                  <span className="font-mono text-sky-700 dark:text-sky-300">
                     {flowRun.interimAudioOnsetMs !== null
                       ? deltaFmt(flowRun.interimAudioOnsetMs, flowRun.speechEndMs)
                       : t.stage3Pending}
                   </span>
                 </div>
-                <p className="text-xs text-slate-200 min-h-[2.25rem]">
+                <p
+                  className={`text-xs min-h-[2.25rem] ${
+                    flowRun.interimTranscript
+                      ? 'text-slate-800 dark:text-slate-200'
+                      : 'text-slate-500 dark:text-slate-400'
+                  }`}
+                >
                   {flowRun.interimTranscript
                     ? `"${flowRun.interimTranscript.trim()}"`
                     : flowRun.toolProgress.running && interimMode === 'ui_only_interim'
@@ -1064,18 +1136,18 @@ export default function App() {
 
               {/* Stage 4 */}
               <div
-                className={`rounded-xl p-3.5 border ${
+                className={`rounded-xl p-3.5 border transition-colors ${
                   flowRun.toolResponse
-                    ? 'bg-slate-950/90 border-emerald-500/50'
-                    : 'bg-slate-950/40 border-slate-800/80'
+                    ? 'bg-emerald-50/75 border-emerald-300 dark:bg-slate-950/90 dark:border-emerald-500/50'
+                    : 'bg-slate-50/90 border-slate-200/90 dark:bg-slate-950/40 dark:border-slate-800/80'
                 }`}
               >
                 <div className="flex items-center justify-between text-xs mb-1">
-                  <span className="font-semibold text-emerald-300 flex items-center gap-1.5">
+                  <span className="font-semibold text-emerald-700 dark:text-emerald-300 flex items-center gap-1.5">
                     <CheckCircle2 className="w-3.5 h-3.5" />
                     {t.stage4Title}
                   </span>
-                  <span className="font-mono text-emerald-300">
+                  <span className="font-mono text-emerald-700 dark:text-emerald-300">
                     {flowRun.finalAudioOnsetMs !== null
                       ? deltaFmt(flowRun.finalAudioOnsetMs, flowRun.speechEndMs)
                       : flowRun.toolResponse
@@ -1083,7 +1155,13 @@ export default function App() {
                       : t.stage4Pending}
                   </span>
                 </div>
-                <p className="text-xs text-slate-200 min-h-[2.25rem]">
+                <p
+                  className={`text-xs min-h-[2.25rem] ${
+                    flowRun.finalTranscript || flowRun.toolResponse
+                      ? 'text-slate-800 dark:text-slate-200'
+                      : 'text-slate-500 dark:text-slate-400'
+                  }`}
+                >
                   {flowRun.finalTranscript
                     ? `"${flowRun.finalTranscript.trim()}"`
                     : flowRun.toolResponse
@@ -1098,15 +1176,15 @@ export default function App() {
         {/* Bottom Split: Live Transcript + Precision Wire Event Log */}
         <section className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           {/* Conversation Stream */}
-          <div className="lg:col-span-6 bg-slate-900/90 border border-slate-800 rounded-2xl p-5 flex flex-col h-[400px]">
+          <div className="lg:col-span-6 bg-white/95 dark:bg-slate-900/90 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-5 shadow-sm shadow-slate-200/60 dark:shadow-none flex flex-col h-[400px]">
             <div className="flex items-center justify-between mb-3">
-              <h3 className="text-sm font-semibold tracking-wider text-slate-300 flex items-center gap-2">
-                <Volume2 className="w-4 h-4 text-emerald-400" />
+              <h3 className="text-sm font-semibold tracking-wider text-slate-800 dark:text-slate-300 flex items-center gap-2">
+                <Volume2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
                 {t.transcriptTitle}
               </h3>
               <button
                 onClick={() => setConversation([])}
-                className="text-xs text-slate-400 hover:text-slate-200 cursor-pointer"
+                className="text-xs text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200 cursor-pointer"
               >
                 {t.clear}
               </button>
@@ -1125,7 +1203,7 @@ export default function App() {
                       turn.role === 'user' ? 'items-end' : 'items-start'
                     }`}
                   >
-                    <div className="flex items-center gap-2 mb-1 text-[11px] text-slate-400">
+                    <div className="flex items-center gap-2 mb-1 text-[11px] text-slate-500 dark:text-slate-400">
                       <span>
                         {turn.role === 'user'
                           ? t.roleUser
@@ -1134,12 +1212,12 @@ export default function App() {
                           : t.roleModel38}
                       </span>
                       {turn.phase === 'interim' && (
-                        <span className="px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 border border-sky-500/30 font-medium">
+                        <span className="px-1.5 py-0.5 rounded bg-sky-100 text-sky-800 border border-sky-200 dark:bg-sky-500/20 dark:text-sky-300 dark:border-sky-500/30 font-medium">
                           {t.tagInterim}
                         </span>
                       )}
                       {turn.phase === 'post_tool_final' && (
-                        <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-medium">
+                        <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 border border-emerald-200 dark:bg-emerald-500/20 dark:text-emerald-300 dark:border-emerald-500/30 font-medium">
                           {t.tagFinal}
                         </span>
                       )}
@@ -1147,12 +1225,12 @@ export default function App() {
                     <div
                       className={`max-w-[88%] rounded-2xl px-4 py-2.5 text-sm leading-relaxed ${
                         turn.role === 'user'
-                          ? 'bg-indigo-600 text-white'
+                          ? 'bg-blue-600 dark:bg-indigo-600 text-white shadow-xs'
                           : turn.phase === 'interim'
-                          ? 'bg-sky-950/70 border border-sky-700/50 text-sky-100'
+                          ? 'bg-sky-50 border border-sky-200 text-sky-950 dark:bg-sky-950/70 dark:border-sky-700/50 dark:text-sky-100'
                           : turn.phase === 'post_tool_final'
-                          ? 'bg-emerald-950/70 border border-emerald-700/50 text-emerald-100'
-                          : 'bg-slate-800 text-slate-100'
+                          ? 'bg-emerald-50 border border-emerald-200 text-emerald-950 dark:bg-emerald-950/70 dark:border-emerald-700/50 dark:text-emerald-100'
+                          : 'bg-slate-100 border border-slate-200/80 text-slate-900 dark:bg-slate-800 dark:border-transparent dark:text-slate-100'
                       }`}
                     >
                       {turn.text}
@@ -1164,15 +1242,15 @@ export default function App() {
           </div>
 
           {/* Millisecond Wire Telemetry Log */}
-          <div className="lg:col-span-6 bg-slate-900/90 border border-slate-800 rounded-2xl p-5 flex flex-col h-[400px]">
+          <div className="lg:col-span-6 bg-white/95 dark:bg-slate-900/90 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-5 shadow-sm shadow-slate-200/60 dark:shadow-none flex flex-col h-[400px]">
             <div className="flex items-center justify-between mb-3">
-              <h3 className="text-sm font-semibold tracking-wider text-slate-300 flex items-center gap-2">
-                <Terminal className="w-4 h-4 text-indigo-400" />
+              <h3 className="text-sm font-semibold tracking-wider text-slate-800 dark:text-slate-300 flex items-center gap-2">
+                <Terminal className="w-4 h-4 text-blue-600 dark:text-indigo-400" />
                 {t.logTitle}
               </h3>
               <button
                 onClick={() => setEventLog([])}
-                className="text-xs text-slate-400 hover:text-slate-200 cursor-pointer"
+                className="text-xs text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200 cursor-pointer"
               >
                 {t.clear}
               </button>
@@ -1187,7 +1265,7 @@ export default function App() {
                 eventLog.map((ev) => (
                   <div
                     key={ev.id}
-                    className="flex items-start gap-2.5 bg-slate-950/80 border border-slate-800/80 rounded-lg px-2.5 py-1.5"
+                    className="flex items-start gap-2.5 bg-slate-50 dark:bg-slate-950/80 border border-slate-200/80 dark:border-slate-800/80 rounded-lg px-2.5 py-1.5"
                   >
                     <span className="text-slate-500 shrink-0 w-16 text-right">
                       {ev.relMs != null ? `+${(ev.relMs / 1000).toFixed(2)}s` : '--:--'}
@@ -1195,19 +1273,19 @@ export default function App() {
                     <span
                       className={`shrink-0 px-1.5 py-0.5 rounded text-[10px] font-bold ${
                         ev.badge === 'TOOL_CALL'
-                          ? 'bg-amber-500/20 text-amber-300'
+                          ? 'bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300'
                           : ev.badge.startsWith('INTERIM')
-                          ? 'bg-sky-500/20 text-sky-300'
+                          ? 'bg-sky-100 text-sky-800 dark:bg-sky-500/20 dark:text-sky-300'
                           : ev.badge === 'TOOL_RESP' || ev.badge.startsWith('FINAL')
-                          ? 'bg-emerald-500/20 text-emerald-300'
+                          ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300'
                           : ev.badge === 'ERROR'
-                          ? 'bg-rose-500/20 text-rose-300'
-                          : 'bg-slate-800 text-slate-300'
+                          ? 'bg-rose-100 text-rose-800 dark:bg-rose-500/20 dark:text-rose-300'
+                          : 'bg-slate-200/80 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
                       }`}
                     >
                       {ev.badge}
                     </span>
-                    <span className="text-slate-300 break-words">{ev.detail}</span>
+                    <span className="text-slate-700 dark:text-slate-300 break-words">{ev.detail}</span>
                   </div>
                 ))
               )}
